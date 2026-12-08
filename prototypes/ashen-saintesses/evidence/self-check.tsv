@@ -1,0 +1,108 @@
+time	2026-12-08 02:51:59
+keep	lines	0	pinned	0
+checklist	L1	unlisted	-	Look: 잔혹한 다크 판타지 잉크 일러스트. 검은 바탕에 거친 펜 선, 핏빛 진홍·뼈색·녹슨 금색. 빙의하면 성녀의 실루엣이 그 영혼의 형태로 바뀌고(갈고리 팔, 쌍둥이 그림자, 뒤집힌 갑주 등) 고유색이 번짐. 대사창에는 직접 그린 반신 초상화. Every figure drawn, no emoji, no plain circles. *(provisional)*	
+checklist	L2	unlisted	-	Palette: 성녀는 뼈색과 흰빛(빙의 시 영혼의 고유색), 위협은 진홍, 배경은 먹색과 남색, 강조는 녹슨 금색. 그림자는 차갑게, 빛은 따뜻하게.	
+checklist	L3	unlisted	-	Signature: 보스 인텐트가 스테인드글라스 문양으로 뜨고, 빙의할 때 성녀 몸에 금이 가며 영혼이 새어 나옴.	
+checklist	L4	unlisted	-	References: Slay the Spire(인텐트와 맵), Inscryption(섬뜩한 탁상), Library of Ruina / Project Moon(잔혹한 세계관, 보스 기믹, 서브컬처 캐릭터성), Dark Souls(죽으며 보스를 배우는 맛).	
+checklist	L5	unlisted	-	View: 2D · Camera: 고정 정면 시점(왼쪽 플레이어, 오른쪽 적)	
+checklist	F1	unlisted	-	턴제 전투: AP 3, 손패 5장, 뽑을 더미와 버린 더미, 피의 대가(HP 지불) 카드	
+checklist	F2	unlisted	-	영혼 빙의: 편성 3칸, 빙의에 AP 1(턴당 1회), 외형 변환, 고유 패시브와 기믹, 영혼 전용 카드	
+checklist	F3	unlisted	-	영혼 6종, 각자 처음 보는 기믹: 마르타(처형선), 테아(인텐트 1턴 지연), 리엔&리안(다음 카드 복제, 다음 턴 손패 -1), 뒤집힌 기사 바르(받은 피해 저장 후 반사), 굶주린 성가대 노엘(버린 더미를 먹어 힘으로), 실 잣는 자 오르(내 행동과 적 행동을 실로 묶어 같은 유형이면 서로 무효)	
+checklist	F4	unlisted	-	적 4종, 각자 다르게 공격: 순례 시체, 종지기 견습, 엘리트 참회의 종지기, 보스 거울의 대주교(카드와 빙의를 반사하는 2페이즈)	
+checklist	F5	unlisted	-	인텐트 표시(막기 반영 피해량)와 그로기 게이지	
+checklist	F6	unlisted	-	분기 맵, 전투 후 카드 3장 중 1장 선택 또는 스킵	
+checklist	F7	unlisted	-	스토리 컷: 오프닝, 층 사이, 영혼별 짧은 대사, 엔딩	
+checklist	F8	unlisted	-	영혼 강림: 재로 뽑기, 6종 중 3종으로 시작, 결제 없음, 이 브라우저에 저장 (thin stand-in)	
+checklist	S1	unlisted	-	턴제 전투 · in the slice	
+checklist	S2	unlisted	-	스토리 (비중 높음) · in the slice	
+checklist	S3	unlisted	-	보스 기믹 · in the slice	
+checklist	S4	unlisted	-	영혼 편성과 빙의 · in the slice	
+checklist	S5	unlisted	-	가챠 · thin stand-in	
+checklist	S6	unlisted	-	덱 빌딩 · thin stand-in *(guessed)*	
+checklist	S7	unlisted	-	라이브서비스 · thin stand-in	
+checklist	M1	unlisted	-	1.	
+checklist	M2	unlisted	-	오프닝 컷: 세라가 처형대에서 깨어나고, 교수형 집행인 '마르타'의 영혼이 "내 몸은 끝났어.	
+checklist	M3	unlisted	-	네 몸을 빌려줘"라고 말한다.	
+checklist	M4	unlisted	-	2.	
+checklist	M5	unlisted	-	편성 화면에서 처음 가진 영혼 3개(마르타, 테아, 리엔&리안)가 자동 편성된다.	
+checklist	M6	unlisted	-	3.	
+checklist	M7	unlisted	-	첫 전투 '순례 시체': 기본 카드로 막기와 베기를 익힌다.	
+checklist	M8	unlisted	-	적 HP가 처형선 아래로 떨어지면 마르타 초상화가 빛나고, 빙의하면 갈고리 팔로 변하며 '처형'이 손에 들어온다.	
+checklist	M9	unlisted	-	한 방에 끝.	
+checklist	M10	unlisted	-	4.	
+checklist	M11	unlisted	-	두 번째 전투 '종지기 견습'은 "카드를 낸 수만큼 종을 친다"는 규칙을 쓴다.	
+checklist	M12	unlisted	-	시계공 '테아'로 바꿔 입으면 종 하나를 다음 턴으로 미룰 수 있다.	
+checklist	M13	unlisted	-	어떤 영혼을 언제 입느냐가 답이라는 걸 깨닫는 순간.	
+checklist	C1	unlisted	-	초반 두 전투는 쉽다.	
+checklist	C2	unlisted	-	처음 진짜 위기는 엘리트 **참회의 종지기**: 지난 턴 낸 카드 수만큼 종이 쌓이고 7회가 되면 즉사기.	
+checklist	C3	unlisted	-	최종 보스 **거울의 대주교**는 이번 턴 당신이 낸 카드를 다음 턴 역순으로 당신에게 쓰고, 당신이 입은 영혼을 한 턴 늦게 따라 입는다(내가 입었던 영혼의 패시브가 다음 턴 그의 것).	
+checklist	C4	unlisted	-	빙의 순서 자체가 퍼즐.	
+checklist	C5	unlisted	-	남은 HP 절반부터 반사 순서가 바뀐다.	
+checklist	C6	unlisted	-	그로기 게이지가 유일한 딜 타이밍.	
+checklist	C7	unlisted	-	죽으면 런이 끝나지만 '재'는 남아 영혼을 뽑는 데 쓴다 *(guessed)*.	
+browser	HeadlessChrome/158.0.0.0
+scene	play	0	title
+scene	play	1	story
+scene	play	119	prep
+saved	play	140	localstorage	ashen-saintesses-v1
+scene	play	141	map
+scene	play	163	play
+digits	log	17px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	15px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	14px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	16px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	13px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 26px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	20px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 15px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 20px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 18px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 17px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+digits	log	bold 30px "Noto Serif KR", "Nanum Myeongjo", Batang, "WenQuanYi Zen Hei", serif	tabular	0
+measure	step-time	play	0.016	1.100	448
+lane	play	stop	7.5	204
+uncaught	play	0
+text	play	canvas	304,458,356,472	21.0	6.05	inside	56 / 64
+text	play	canvas	874,458,926,472	21.0	9.47	inside	34 / 34
+text	play	canvas	862,481,937,498	25.5	15.63	inside	순례 시체
+text	play	canvas	822,432,860,444	18.0	6.94	inside	처형선
+text	play	canvas	736,198,783,213	27.0	18.43	inside	5 × 2
+text	play	canvas	725,223,796,238	21.0	8.52	inside	막기 뒤 10
+text	play	canvas	1003,59,1226,73	19.5	14.22	inside	규칙 없음. 다음 행동을 읽고 막아라.
+text	play	canvas	17,11,224,26	22.5	13.24	inside	탑 1층 · 2턴 · 덱 12장 · 재 +0
+text	play	canvas	114,154,175,166	18.0	4.34	inside	A · 빙의 중
+text	play	canvas	114,254,159,265	18.0	10.67	inside	S · AP 1
+text	play	canvas	115,355,160,364	18.0	10.57	inside	D · AP 1
+text	play	canvas	40,514,77,528	25.5	13.94	inside	AP 3
+text	play	canvas	1137,476,1225,495	27.0	14.32	inside	턴 종료 (E)
+text	play	canvas	21,693,98,708	21.0	8.77	inside	뽑을 카드 2
+text	play	canvas	1183,693,1260,708	21.0	8.77	inside	버린 카드 5
+text	play	canvas	299,551,309,564	24.0	15.55	inside	1
+text	play	canvas	348,550,377,568	21.0	13.72	inside	베기
+text	play	canvas	352,628,376,641	18.0	7.25	inside	공격
+text	play	canvas	347,646,386,661	18.0	12.84	inside	피해 6
+text	play	canvas	413,548,420,558	19.5	10.79	inside	1
+text	play	canvas	440,543,450,556	24.0	15.55	inside	1
+text	play	canvas	490,546,518,562	21.0	13.72	inside	막기
+text	play	canvas	491,623,513,635	18.0	7.25	inside	방어
+text	play	canvas	485,642,522,656	18.0	12.84	inside	막기 5
+text	play	canvas	550,543,558,553	19.5	10.79	inside	2
+text	play	canvas	582,536,591,548	24.0	15.55	inside	1
+text	play	canvas	631,542,659,557	21.0	13.72	inside	베기
+text	play	canvas	628,619,651,630	18.0	7.25	inside	공격
+text	play	canvas	621,638,659,650	18.0	12.84	inside	피해 6
+text	play	canvas	688,538,696,549	19.5	10.79	inside	3
+text	play	canvas	723,539,733,551	24.0	15.55	inside	1
+text	play	canvas	772,546,801,562	21.0	13.72	inside	쌍검
+text	play	canvas	751,622,806,636	18.0	7.45	inside	리엔&리안
+text	play	canvas	746,641,808,656	18.0	12.84	inside	피해 3 × 2
+text	play	canvas	826,543,834,553	19.5	12.39	inside	4
+text	play	canvas	864,541,875,555	24.0	15.55	inside	0
+text	play	canvas	896,549,960,570	21.0	13.72	inside	피의 기도
+text	play	canvas	903,628,927,641	18.0	7.25	inside	공격
+text	play	canvas	868,644,959,664	18.0	12.84	inside	피의 대가 HP 3.
+text	play	canvas	893,663,932,678	18.0	12.84	inside	피해 9
+text	play	canvas	964,548,972,559	19.5	10.79	inside	5
+screen	play	drawn
+shot	play	prototypes/ashen-saintesses/evidence/play.png
+responds	changed	196

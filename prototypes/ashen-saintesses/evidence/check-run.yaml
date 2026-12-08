@@ -1,0 +1,202 @@
+# The one-shot's small check (check-run/1).
+# Written by one-shot-check.sh --record: the results are /prototype's reading of
+# evidence/self-check.tsv; never edited by hand.
+kind: check-run/1
+engine: web
+browser: "HeadlessChrome/158.0.0.0"
+time: "2026-12-08 02:51:59"
+checks:
+  - id: boots
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: shot
+    result: pass
+    evidence:
+      - "evidence/play.png"
+  - id: outlines
+    result: pass
+    evidence:
+      - "evidence/figures.png"
+  - id: brief-words
+    result: pass
+    evidence:
+      - "evidence/brief-words.tsv"
+  - id: emoji
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: nearest-game
+    result: pass
+    evidence:
+      - "evidence/nearest-game.txt"
+brief_checklist:
+  - id: L1
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "Look: 잔혹한 다크 판타지 잉크 일러스트. 검은 바탕에 거친 펜 선, 핏빛 진홍·뼈색·녹슨 금색. 빙의하면 성녀의 실루엣이 그 영혼의 형태로 바뀌고(갈고리 팔, 쌍둥이 그림자, 뒤집힌 갑주 등) 고유색이 번짐. 대사창에는 직접 그린 반신 초상화. Every figure drawn, no emoji, no plain circles. *(provisional)*"
+  - id: L2
+    result: pass
+    evidence: "index.html:181"
+    item: "Palette: 성녀는 뼈색과 흰빛(빙의 시 영혼의 고유색), 위협은 진홍, 배경은 먹색과 남색, 강조는 녹슨 금색. 그림자는 차갑게, 빛은 따뜻하게."
+  - id: L3
+    result: pass
+    evidence: "index.html:409"
+    item: "Signature: 보스 인텐트가 스테인드글라스 문양으로 뜨고, 빙의할 때 성녀 몸에 금이 가며 영혼이 새어 나옴."
+  - id: L4
+    result: pass
+    evidence: "evidence/play.png"
+    item: "References: Slay the Spire(인텐트와 맵), Inscryption(섬뜩한 탁상), Library of Ruina / Project Moon(잔혹한 세계관, 보스 기믹, 서브컬처 캐릭터성), Dark Souls(죽으며 보스를 배우는 맛)."
+  - id: L5
+    result: pass
+    evidence: "evidence/play.png"
+    item: "View: 2D · Camera: 고정 정면 시점(왼쪽 플레이어, 오른쪽 적)"
+  - id: F1
+    result: pass
+    evidence: "index.html:244"
+    item: "턴제 전투: AP 3, 손패 5장, 뽑을 더미와 버린 더미, 피의 대가(HP 지불) 카드"
+  - id: F2
+    result: pass
+    evidence: "index.html:833"
+    item: "영혼 빙의: 편성 3칸, 빙의에 AP 1(턴당 1회), 외형 변환, 고유 패시브와 기믹, 영혼 전용 카드"
+  - id: F3
+    result: pass
+    evidence: "index.html:181"
+    item: "영혼 6종, 각자 처음 보는 기믹: 마르타(처형선), 테아(인텐트 1턴 지연), 리엔&리안(다음 카드 복제, 다음 턴 손패 -1), 뒤집힌 기사 바르(받은 피해 저장 후 반사), 굶주린 성가대 노엘(버린 더미를 먹어 힘으로), 실 잣는 자 오르(내 행동과 적 행동을 실로 묶어 같은 유형이면 서로 무효)"
+  - id: F4
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "적 4종, 각자 다르게 공격: 순례 시체, 종지기 견습, 엘리트 참회의 종지기, 보스 거울의 대주교(카드와 빙의를 반사하는 2페이즈)"
+  - id: F5
+    result: pass
+    evidence: "index.html:700"
+    item: "인텐트 표시(막기 반영 피해량)와 그로기 게이지"
+  - id: F6
+    result: pass
+    evidence: "index.html:633"
+    item: "분기 맵, 전투 후 카드 3장 중 1장 선택 또는 스킵"
+  - id: F7
+    result: pass
+    evidence: "index.html:264"
+    item: "스토리 컷: 오프닝, 층 사이, 영혼별 짧은 대사, 엔딩"
+  - id: F8
+    result: pass
+    evidence: "index.html:1400"
+    item: "영혼 강림: 재로 뽑기, 6종 중 3종으로 시작, 결제 없음, 이 브라우저에 저장 (thin stand-in)"
+  - id: S1
+    result: pass
+    evidence: "evidence/play.png"
+    item: "턴제 전투 · in the slice"
+  - id: S2
+    result: pass
+    evidence: "index.html:264"
+    item: "스토리 (비중 높음) · in the slice"
+  - id: S3
+    result: pass
+    evidence: "index.html:898"
+    item: "보스 기믹 · in the slice"
+  - id: S4
+    result: pass
+    evidence: "index.html:833"
+    item: "영혼 편성과 빙의 · in the slice"
+  - id: S5
+    result: pass
+    evidence: "index.html:1400"
+    item: "가챠 · thin stand-in"
+  - id: S6
+    result: pass
+    evidence: "index.html:942"
+    item: "덱 빌딩 · thin stand-in *(guessed)*"
+  - id: S7
+    result: pass
+    evidence: "index.html:622"
+    item: "라이브서비스 · thin stand-in"
+  - id: M1
+    result: pass
+    evidence: "index.html:264"
+    item: "1."
+  - id: M2
+    result: pass
+    evidence: "index.html:264"
+    item: "오프닝 컷: 세라가 처형대에서 깨어나고, 교수형 집행인 '마르타'의 영혼이 \"내 몸은 끝났어."
+  - id: M3
+    result: pass
+    evidence: "index.html:264"
+    item: "네 몸을 빌려줘\"라고 말한다."
+  - id: M4
+    result: pass
+    evidence: "index.html:599"
+    item: "2."
+  - id: M5
+    result: pass
+    evidence: "index.html:599"
+    item: "편성 화면에서 처음 가진 영혼 3개(마르타, 테아, 리엔&리안)가 자동 편성된다."
+  - id: M6
+    result: pass
+    evidence: "index.html:636"
+    item: "3."
+  - id: M7
+    result: pass
+    evidence: "index.html:636"
+    item: "첫 전투 '순례 시체': 기본 카드로 막기와 베기를 익힌다."
+  - id: M8
+    result: pass
+    evidence: "index.html:1192"
+    item: "적 HP가 처형선 아래로 떨어지면 마르타 초상화가 빛나고, 빙의하면 갈고리 팔로 변하며 '처형'이 손에 들어온다."
+  - id: M9
+    result: pass
+    evidence: "index.html:774"
+    item: "한 방에 끝."
+  - id: M10
+    result: pass
+    evidence: "index.html:636"
+    item: "4."
+  - id: M11
+    result: pass
+    evidence: "index.html:251"
+    item: "두 번째 전투 '종지기 견습'은 \"카드를 낸 수만큼 종을 친다\"는 규칙을 쓴다."
+  - id: M12
+    result: pass
+    evidence: "index.html:779"
+    item: "시계공 '테아'로 바꿔 입으면 종 하나를 다음 턴으로 미룰 수 있다."
+  - id: M13
+    result: not_run
+    mark: not assessed
+    why: "깨닫는 순간은 느낌이라 코드나 샷으로 보일 수 없음: 직접 플레이로 확인"
+    item: "어떤 영혼을 언제 입느냐가 답이라는 걸 깨닫는 순간."
+  - id: C1
+    result: not_run
+    mark: not assessed
+    why: "'쉽다'는 난이도 감각이라 스크립트로 확인하지 않음; 시작 수치는 config.js"
+    item: "초반 두 전투는 쉽다."
+  - id: C2
+    result: pass
+    evidence: "index.html:866"
+    item: "처음 진짜 위기는 엘리트 **참회의 종지기**: 지난 턴 낸 카드 수만큼 종이 쌓이고 7회가 되면 즉사기."
+  - id: C3
+    result: pass
+    evidence: "index.html:721"
+    item: "최종 보스 **거울의 대주교**는 이번 턴 당신이 낸 카드를 다음 턴 역순으로 당신에게 쓰고, 당신이 입은 영혼을 한 턴 늦게 따라 입는다(내가 입었던 영혼의 패시브가 다음 턴 그의 것)."
+  - id: C4
+    result: not_run
+    mark: not assessed
+    why: "퍼즐로 느껴지는지는 플레이로만 확인 가능"
+    item: "빙의 순서 자체가 퍼즐."
+  - id: C5
+    result: pass
+    evidence: "index.html:722"
+    item: "남은 HP 절반부터 반사 순서가 바뀐다."
+  - id: C6
+    result: pass
+    evidence: "index.html:808"
+    item: "그로기 게이지가 유일한 딜 타이밍."
+  - id: C7
+    result: pass
+    evidence: "index.html:929"
+    item: "죽으면 런이 끝나지만 '재'는 남아 영혼을 뽑는 데 쓴다 *(guessed)*."
+measures:
+  - id: step-time
+    value: 1.100
+    unit: ms
+    by: browser
+    detail: "mean 0.016 ms, slowest 1.100 ms, 448 steps"

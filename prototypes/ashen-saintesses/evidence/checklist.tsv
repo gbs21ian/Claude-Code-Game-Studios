@@ -1,0 +1,40 @@
+L1	pass	evidence/figures.png	잉크 펜 선(P 함수 이중 선), 진홍·뼈색·금색, 영혼별 외형 변환, 반신 초상화 bust(); 이모지나 단순 원 인물 없음
+L2	pass	index.html:181	팔레트 상수(INK/BONE/BLOOD/GOLD/NAVY)와 영혼별 고유색; 촛불은 따뜻하게, 배경은 차가운 남색
+L3	pass	index.html:409	빙의 시 몸의 금(glow cracks)과 스테인드글라스 인텐트 drawGlass (index.html:1345); play.png에 보임
+L4	pass	evidence/play.png	인텐트·분기 맵(Slay the Spire), 섬뜩한 대성당 탁상 분위기, 잔혹 세계관과 보스 규칙 기믹, 죽음으로 배우는 보스
+L5	pass	evidence/play.png	2D 고정 정면, 성녀 왼쪽(x 330), 적 오른쪽(x 900)
+F1	pass	index.html:244	AP 3, 손패 5, 뽑을/버린 카드 수 표시, 피의 대가 카드 hp 필드 (index.html:219)
+F2	pass	index.html:833	편성 3칸(prep), 빙의 AP 1 턴당 1회(config), 외형 변환(figures.png), 패시브, 전용 카드 canPlay
+F3	pass	index.html:181	영혼 6종 데이터와 각 기믹 구현(resolveCard, hitPlayer 원한, endTurn 노엘, 실 묶기)
+F4	pass	evidence/figures.png	적 4종 각자 다른 실루엣과 패턴(ENEMIES index.html:251), 보스 2페이즈 index.html:722
+F5	pass	index.html:700	인텐트 피해와 '막기 뒤' 값 표시(play.png), 그로기 게이지 gaugeUp index.html:828
+F6	pass	index.html:633	분기 맵 genMap, 보상 3장 또는 넘기기 index.html:942
+F7	pass	index.html:264	오프닝, 이야기 노드(VIGNETTES 274 + 영혼별 talk), 빙의 대사 barks, 엔딩 index.html:293
+F8	pass	index.html:1400	재로 뽑기, 시작 3종, 결제 없음, localStorage 저장, 이번 주 픽업 index.html:178
+S1	pass	evidence/play.png	턴제 전투가 돈다: 2턴째 화면, 피해 반영
+S2	pass	index.html:264	오프닝 7줄, 이야기 노드, 엘리트/보스 전 대사, 엔딩, 사망 대사
+S3	pass	index.html:898	종지기 견습·참회의 종지기·거울 대주교 규칙 구현
+S4	pass	index.html:833	편성 화면과 전투 중 A/S/D·초상화 클릭 빙의
+S5	pass	index.html:1400	가챠 thin stand-in: 재로 강림, 중복 시 절반 반환
+S6	pass	index.html:942	덱 빌딩 thin stand-in: 보상 카드 추가, 휴식처 카드 제거 index.html:1271
+S7	pass	index.html:622	라이브서비스 thin stand-in: 이번 주 시련(주간 시드 고정 맵)과 로컬 최고 기록, 이번 주 픽업
+M1	pass	index.html:264	1단계: 오프닝 컷
+M2	pass	index.html:264	세라가 처형대에서 깨어나고 마르타가 말한다
+M3	pass	index.html:264	'내 몸은 끝났어. 네 몸을 빌려줘' 대사 그대로
+M4	pass	index.html:599	2단계: 편성
+M5	pass	index.html:599	defaultSlots: 처음 가진 마르타·테아·리엔&리안 자동 편성
+M6	pass	index.html:636	3단계: 첫 전투
+M7	pass	index.html:636	첫 노드는 순례 시체, 시작 덱은 베기·막기
+M8	pass	index.html:1192	처형선 아래면 마르타 초상화가 빛남, 빙의 시 갈고리 팔과 '처형'이 손에 (index.html:833)
+M9	pass	index.html:774	처형: 처형선 이하면 즉사
+M10	pass	index.html:636	4단계: 두 번째 전투
+M11	pass	index.html:251	종지기 견습: 낸 카드 수 × 3 종 울림
+M12	pass	index.html:779	태엽 멈춤: 적 행동을 한 턴 미룸
+M13	not_assessed	-	깨닫는 순간은 느낌이라 코드나 샷으로 보일 수 없음: 직접 플레이로 확인
+C1	not_assessed	-	'쉽다'는 난이도 감각이라 스크립트로 확인하지 않음; 시작 수치는 config.js
+C2	pass	index.html:866	지난 턴 + 이번 턴 카드 7장이면 참회의 종 즉사 (elite_bell_limit 7)
+C3	pass	index.html:721	보스가 카드를 다음 턴 역순으로 반사(bossIntent), 입었던 영혼을 한 턴 늦게 입음
+C4	not_assessed	-	퍼즐로 느껴지는지는 플레이로만 확인 가능
+C5	pass	index.html:722	HP 절반부터 2페이즈: 두 턴 전 카드를 순서대로 반사, 타격 +3
+C6	pass	index.html:808	그로기가 아니면 보스가 피해의 50%를 무시(boss_armor), 그로기 중에만 온전히 들어감
+C7	pass	index.html:929	사망 시 런 종료, 전투마다 얻은 재는 save.ash에 남아 영혼 강림에 씀

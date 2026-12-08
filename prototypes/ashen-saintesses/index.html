@@ -1,0 +1,1448 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: 영혼 3개를 바꿔 입으며 보스 규칙을 풀어 겨우 이기는 한 판이, 죽고 나서 편성을 바꿔 다시 도전하고 싶을 만큼 재미있는가? -->
+<!-- Date: 2026-12-08 -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>재의 성녀단</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; cursor: default; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script src="config.js"></script>
+<script>
+'use strict';
+// 재의 성녀단: a turn-based boss-fight run. The saintess wears dead souls (빙의) to break each
+// boss's rule. Kept from the starter: the fixed step, the clock hook, window.game and the
+// play and figures scenes.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const PIXEL = false;
+const FONT = "'Noto Serif KR', 'Nanum Myeongjo', 'Batang', 'WenQuanYi Zen Hei', serif";
+const TITLE = '재의 성녀단';
+const CONTROLS = [
+  '마우스: 카드를 끌어 위로 놓기 (클릭해도 낸다) · 영혼 초상화 클릭으로 빙의',
+  '1~5: 카드 내기 · A / S / D: 영혼 빙의 · E: 턴 종료',
+  'Enter / Space: 대사 넘기기 · ← → + Enter: 길 고르기 · M: 음소거',
+];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const pick = a => a[Math.floor(rng() * a.length)];
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const events = [];
+
+// ---- Palette ----------------------------------------------------------------------------
+const INK = '#0b0a0c', BONE = '#d9cfbb', BONE_D = '#8e8474', BLOOD = '#b0261f', GOLD = '#c39a4e';
+const NAVY = '#141824', SOOT = '#1b1a1f';
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let VIEW = 1, BASE; // css px per logical px; the base transform
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const s = PIXEL ? Math.max(1, Math.floor(k)) : k;
+  const r = PIXEL ? 1 : s * (devicePixelRatio || 1);
+  VIEW = s;
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  canvas.style.imageRendering = PIXEL ? 'pixelated' : 'auto';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = !PIXEL;
+  BASE = ctx.getTransform();
+}
+addEventListener('resize', fit); fit();
+function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function text(s, x, y, size, c, align = 'center', weight = '') {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function wrap(s, maxW, size, weight = '') {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  const out = [];
+  for (const para of String(s).split('\n')) {
+    let cur = '';
+    for (const ch of para) {
+      const t = cur + ch;
+      if (ctx.measureText(t).width > maxW && cur) {
+        const sp = cur.lastIndexOf(' ');
+        if (sp > cur.length * 0.5) { out.push(cur.slice(0, sp)); cur = cur.slice(sp + 1) + ch; }
+        else { out.push(cur); cur = ch.trim(); }
+      } else cur = t;
+    }
+    out.push(cur);
+  }
+  return out;
+}
+function para(s, x, y, maxW, size, c, lh = 1.4, align = 'left', weight = '') {
+  const lines = wrap(s, maxW, size, weight);
+  lines.forEach((l, i) => text(l, x, y + i * size * lh, size, c, align, weight));
+  return lines.length * size * lh;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => down.clear());
+const mouse = { x: -99, y: -99 };
+let ptrs = [], evs = [];
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / VIEW, y: (e.clientY - r.top) / VIEW };
+}
+canvas.addEventListener('pointermove', e => { const p = toLogical(e); mouse.x = p.x; mouse.y = p.y; });
+canvas.addEventListener('pointerdown', e => { startAudio(); const p = toLogical(e); mouse.x = p.x; mouse.y = p.y; ptrs.push({ kind: 'down', x: p.x, y: p.y }); });
+addEventListener('pointerup', e => { const p = toLogical(e); ptrs.push({ kind: 'up', x: p.x, y: p.y }); });
+let btns = [];
+function button(id, x, y, w, h, label, on = true, size = 18) {
+  const hov = on && mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+  ctx.fillStyle = on ? (hov ? '#3a1612' : '#24110f') : '#1a1819';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = on ? GOLD : '#4a4540'; ctx.lineWidth = 2; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.strokeStyle = on ? 'rgba(195,154,78,.35)' : 'rgba(80,80,80,.3)'; ctx.strokeRect(x + 4.5, y + 4.5, w - 9, h - 9);
+  text(label, x + w / 2, y + h / 2 + 1, size, on ? '#efe4cc' : '#8a8378');
+  if (on) btns.push({ id, x, y, w, h });
+}
+function btnAt(p) {
+  for (let i = btns.length - 1; i >= 0; i--) { const b = btns[i]; if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return b.id; }
+  return null;
+}
+const clickedBtn = () => { for (const e of evs) if (e.kind === 'down') { const id = btnAt(e); if (id) return id; } return null; };
+
+// ---- Audio ------------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'square', vol = 0.3) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+const sfx = {
+  hit(chain) { tone(170 * (1 + 0.09 * chain), 0.12, 'sawtooth', 0.22); tone(85, 0.18, 'square', 0.12); },
+  hurt() { tone(70, 0.3, 'sawtooth', 0.3); },
+  block() { tone(320, 0.08, 'triangle', 0.2); },
+  bell() { tone(523, 0.9, 'sine', 0.25); tone(784, 0.6, 'sine', 0.1); },
+  soul() { tone(440, 0.5, 'triangle', 0.2); tone(659, 0.7, 'triangle', 0.15); tone(220, 0.8, 'sine', 0.2); },
+  card() { tone(600, 0.04, 'square', 0.08); },
+  kill() { tone(110, 0.6, 'sawtooth', 0.3); tone(55, 0.9, 'square', 0.2); },
+  toll() { tone(98, 2, 'sine', 0.4); tone(147, 1.6, 'sine', 0.2); },
+};
+
+// ---- Save (this browser only) -------------------------------------------------------------
+const SAVE_KEY = 'ashen-saintesses-v1';
+const SOUL_IDS = ['marta', 'thea', 'twins', 'bar', 'noel', 'or'];
+function loadSave() {
+  const raw = localStorage.getItem(SAVE_KEY);
+  if (!raw) return { owned: ['marta', 'thea', 'twins'], ash: 0, runs: 0, wins: 0, best: 0, weekBest: {} };
+  const s = JSON.parse(raw);
+  if (!Array.isArray(s.owned)) throw new Error('저장 데이터가 깨졌습니다: owned 목록이 없습니다');
+  return s;
+}
+let save = loadSave();
+function writeSave() { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }
+const WEEK = Math.floor(Date.now() / 604800000); // this week's event only; game logic never reads the clock
+const PICKUP = SOUL_IDS[WEEK % SOUL_IDS.length];
+
+// ---- Data: souls ------------------------------------------------------------------------
+const SOULS = {
+  marta: { name: '마르타', title: '교수형 집행인', color: '#d2402f', sig: 'execute', card: 'noose',
+    passive: () => `처형선(적 최대 HP의 ${Math.round(tune.marta_line * 100)}%) 아래 적에게 공격 피해 +${Math.round(tune.marta_bonus * 100)}%.`,
+    boss: () => `거울 처형: 당신 HP가 ${Math.round(tune.marta_line * 100)}% 이하면 그의 공격이 당신을 처형한다.`,
+    barks: ['목을 내밀어 봐.', '선 아래로 떨어지면, 내 차례야.'],
+    talk: ['나는 삼백 명을 매달았어. 전부 성당이 정해 준 이름이었지.', '마지막 이름이 내 딸이었을 때, 밧줄은 내 목에 감았어.'] },
+  thea: { name: '테아', title: '시계공 수녀', color: '#dcae48', sig: 'stopclock', card: 'tick',
+    passive: () => '적의 다다음 행동까지 미리 본다.',
+    boss: () => '거울 태엽: 당신의 빙의 비용 +1.',
+    barks: ['한 박자만 늦춰 줄게.', '톱니가 맞물린다.'],
+    talk: ['대성당 시계는 일 분에 한 번 기도를 센다. 내가 만들었어.', '시계를 멈추면 기도가 멈출 줄 알았지. 그래서 나를 톱니에 끼워 넣더라.'] },
+  twins: { name: '리엔&리안', title: '갈라진 쌍둥이', color: '#86b0d6', sig: 'shadow', card: 'twinblade',
+    passive: () => '매 턴 처음 낸 카드가 두 번 발동한다. 대신 다음 턴 손패 -1.',
+    boss: () => '거울 쌍둥이: 그가 반사하는 첫 카드가 두 번 발동한다.',
+    barks: ['리엔: 한 번 더!', '리안: 대신 내일 배고플걸.'],
+    talk: ['리엔: 우린 둘로 태어나서—', '리안: —하나로 바쳐졌어. 반쪽씩. 어느 쪽이 먼저 갈렸는지 아직도 싸워.'] },
+  bar: { name: '바르', title: '뒤집힌 기사', color: '#c08a52', sig: 'backflow', card: 'invshield',
+    passive: () => '잃은 HP만큼 원한을 쌓는다. 역류로 한 번에 되돌린다.',
+    boss: () => `거울 원한: 당신이 그에게 준 피해의 ${Math.round(tune.boss_bar_reflect * 100)}%를 되돌린다.`,
+    barks: ['아파? 좋아. 모아 둬.', '뒤집어 갚아 주자.'],
+    talk: ['기사의 맹세는 위에서 아래로 내린다. 나는 그걸 뒤집었다. 아래에서 위로.', '그래서 거꾸로 매달렸지. 피가 머리로 몰리면, 원한도 잘 고인다.'] },
+  noel: { name: '노엘', title: '굶주린 성가대', color: '#8fb34c', sig: 'devour', card: 'hymnteeth',
+    passive: () => `턴 종료 시 버린 더미에서 1장을 먹고(이번 전투 동안 사라짐) 힘 +${tune.noel_eat_str}.`,
+    boss: () => '거울 포식: 그의 턴 끝에 당신 버린 더미에서 1장을 먹고 힘 +1.',
+    barks: ['배고파…', '그거, 먹어도 돼?'],
+    talk: ['성가대는 노래하는 동안 아무것도 먹지 못해. 그래서 입을 꿰매.', '실밥이 터졌을 때, 처음 먹은 게 지휘자였어. ……맛있었어.'] },
+  or: { name: '오르', title: '실 잣는 자', color: '#b08ee0', sig: 'bind', card: 'cutthread',
+    passive: () => `실로 행동을 무효화할 때마다 막기 ${tune.or_block}.`,
+    boss: () => '거울 실: 이번 턴 당신이 처음 내는 공격 카드가 무효가 된다.',
+    barks: ['같은 실이면 끊어진다.', '엮어 보자.'],
+    talk: ['운명은 실이야. 대성당은 그 실로 사람을 엮어서 짰어.', '나는 실을 끊는 법을 배웠어. 대가는 내 손가락 열 개였지만.'] },
+};
+
+// ---- Data: cards (numbers are config keys) -------------------------------------------------
+const v = x => typeof x === 'string' ? tune[x] : (x || 0);
+const CARDS = {
+  slash: { name: '베기', cost: 1, type: 'atk', dmg: 'c_slash_dmg', text: c => `피해 ${dmgText(c)}` },
+  guard: { name: '막기', cost: 1, type: 'def', block: 'c_guard_block', text: () => `막기 ${tune.c_guard_block}` },
+  bloodprayer: { name: '피의 기도', cost: 0, type: 'atk', dmg: 'c_bloodprayer_dmg', hp: 'c_bloodprayer_hp', text: c => `피의 대가 HP ${tune.c_bloodprayer_hp}. 피해 ${dmgText(c)}` },
+  smite: { name: '강타', cost: 2, type: 'atk', dmg: 'c_smite_dmg', text: c => `피해 ${dmgText(c)}` },
+  stigma: { name: '성흔 방패', cost: 1, type: 'def', block: 'c_stigma_block', hp: 'c_stigma_hp', text: () => `피의 대가 HP ${tune.c_stigma_hp}. 막기 ${tune.c_stigma_block}` },
+  martyr: { name: '순교', cost: 1, type: 'skill', str: 'c_martyr_str', hp: 'c_martyr_hp', text: () => `피의 대가 HP ${tune.c_martyr_hp}. 힘 +${tune.c_martyr_str}` },
+  scythe: { name: '핏빛 낫', cost: 1, type: 'atk', dmg: 'c_scythe_dmg', hits: 2, text: c => `피해 ${dmgText(c)} × 2` },
+  meditate: { name: '묵상', cost: 0, type: 'skill', draw: 'c_meditate_draw', text: () => `카드 ${tune.c_meditate_draw}장 뽑기` },
+  lonely: { name: '고독한 칼날', cost: 2, type: 'atk', dmg: 'c_lonely_dmg', text: () => `피해 ${tune.c_lonely_dmg}. 이번 턴 첫 카드라면 대신 ${tune.c_lonely_first}` },
+  veil: { name: '재의 장막', cost: 2, type: 'def', block: 'c_veil_block', text: () => `막기 ${tune.c_veil_block}` },
+  pact: { name: '피의 계약', cost: 0, type: 'skill', hp: 'c_pact_hp', ap: 'c_pact_ap', text: () => `피의 대가 HP ${tune.c_pact_hp}. AP +${tune.c_pact_ap}` },
+  verdict: { name: '단죄', cost: 1, type: 'atk', dmg: 'c_verdict_dmg', text: c => `적의 막기를 모두 벗긴 뒤 피해 ${dmgText(c)}` },
+  // soul signatures: made in hand on 빙의, vanish at turn end
+  execute: { name: '처형', cost: 1, type: 'atk', soul: 'marta', eth: true, special: true, text: () => `적 HP가 처형선 이하면 즉사. 아니면 피해 ${tune.c_execute_miss}` },
+  stopclock: { name: '태엽 멈춤', cost: 1, type: 'skill', soul: 'thea', eth: true, special: true, text: () => '적의 이번 행동을 한 턴 미룬다' },
+  shadow: { name: '거울 그림자', cost: 0, type: 'skill', soul: 'twins', eth: true, special: true, text: () => '다음에 내는 카드가 한 번 더 발동. 다음 턴 손패 -1' },
+  backflow: { name: '역류', cost: 1, type: 'atk', soul: 'bar', eth: true, special: true, text: () => `쌓인 원한(${state && state.c ? Math.round(state.c.grudge) : 0})만큼 피해. 원한 0` },
+  devour: { name: '포식', cost: 0, type: 'skill', soul: 'noel', eth: true, special: true, text: () => `손패 1장을 먹는다: 힘 +${tune.c_devour_str}, AP +1` },
+  bind: { name: '실 묶기', cost: 1, type: 'skill', soul: 'or', eth: true, special: true, text: () => '다음 카드를 적 행동과 묶는다. 같은 유형이면 둘 다 무효, 다르면 카드 두 번' },
+  // soul deck cards: in the deck, playable only while that soul is worn
+  noose: { name: '올가미', cost: 1, type: 'atk', soul: 'marta', dmg: 'c_noose_dmg', text: c => `피해 ${dmgText(c)}. 이번 전투 처형선 +${Math.round(tune.noose_line_up * 100)}%` },
+  tick: { name: '초침', cost: 0, type: 'def', soul: 'thea', block: 'c_tick_block', draw: 1, text: () => `막기 ${tune.c_tick_block}. 1장 뽑기` },
+  twinblade: { name: '쌍검', cost: 1, type: 'atk', soul: 'twins', dmg: 'c_twinblade_dmg', hits: 2, text: c => `피해 ${dmgText(c)} × 2` },
+  invshield: { name: '뒤집힌 방패', cost: 1, type: 'def', soul: 'bar', block: 'c_invshield_block', text: () => `막기 ${tune.c_invshield_block}. 이번 턴 막아 낸 피해도 원한이 된다` },
+  hymnteeth: { name: '찬송의 이빨', cost: 1, type: 'atk', soul: 'noel', special: true, text: () => `피해 ${tune.c_hymn_dmg} + 힘 × ${tune.c_hymn_per_str}` },
+  cutthread: { name: '실 끊기', cost: 1, type: 'atk', soul: 'or', dmg: 'c_cut_dmg', text: c => `피해 ${dmgText(c)}. 적이 공격하려 하면 그 타격마다 -${tune.c_cut_soften}` },
+};
+const STARTER = ['slash', 'slash', 'slash', 'slash', 'guard', 'guard', 'guard', 'guard', 'bloodprayer'];
+const REWARD_POOL = ['smite', 'stigma', 'martyr', 'scythe', 'meditate', 'lonely', 'veil', 'pact', 'verdict', 'slash', 'guard'];
+function dmgText(c) { const base = v(c.dmg); const s = state && state.c ? state.c.str : 0; return s ? `${base + s}` : `${base}`; }
+const TYPE_NAME = { atk: '공격', def: '방어', skill: '기술' };
+const TYPE_COLOR = { atk: '#8e1f1a', def: '#2f4a6b', skill: '#86682a' };
+
+// ---- Data: enemies ------------------------------------------------------------------------
+const ENEMIES = {
+  corpse: { name: '순례 시체', hp: 'corpse_hp', rule: () => '규칙 없음. 다음 행동을 읽고 막아라.',
+    pattern: () => [{ dmg: tune.corpse_hit }, { dmg: Math.ceil(tune.corpse_hit * 0.6), hits: 2 }, { block: 8, dmg: Math.ceil(tune.corpse_hit * 0.5) }] },
+  apprentice: { name: '종지기 견습', hp: 'apprentice_hp', rule: () => `규칙: 종 울림은 이번 턴 당신이 낸 카드 수 × ${tune.apprentice_bell}의 피해.`,
+    pattern: () => [{ bell: true }, { dmg: tune.apprentice_hit }, { block: 6, bell: true }] },
+  elite: { name: '참회의 종지기', hp: 'elite_hp', rule: () => `규칙: 지난 턴과 이번 턴에 낸 카드가 합쳐 ${tune.elite_bell_limit}장이 되면, 그의 턴에 참회의 종: 즉사.`,
+    pattern: () => [{ dmg: tune.elite_hit }, { dmg: Math.ceil(tune.elite_hit * 0.55), hits: 2 }, { block: 12, str: 2 }, { dmg: tune.elite_hit + 4 }] },
+  boss: { name: '거울의 대주교', hp: 'boss_hp', rule: () => '규칙: 이번 턴 당신이 낸 카드를 다음 턴 역순으로 당신에게 쓴다. 당신이 입었던 영혼을 한 턴 늦게 따라 입는다. 그로기일 때만 피해가 온전히 들어간다.' },
+};
+
+// ---- Story ------------------------------------------------------------------------------
+const NAMES = { sera: '세라', narr: '', nun: '참회의 종지기', arch: '거울의 대주교' };
+const speakerName = id => SOULS[id] ? SOULS[id].name : NAMES[id];
+const OPENING = [
+  ['narr', '신이 죽은 지 사백 년. 대성당은 아직도 기도한다. 산 자를 맷돌에 넣고, 흘러나온 것을 성유라 부르며.'],
+  ['narr', '오늘의 성유는 마지막 성녀, 세라의 몫이었다.'],
+  ['sera', '……목이, 아직 붙어 있네.'],
+  ['marta', '내 솜씨가 무뎌졌나 보지. 아니면, 네 목이 질긴 거든가.'],
+  ['marta', '나는 마르타. 너를 매달던 손이야. 내 몸은 끝났어. 네 몸을 빌려줘.'],
+  ['sera', '빌려주면, 뭘 해 주는데.'],
+  ['marta', '탑 꼭대기. 신을 먹고 살찐 놈의 목을 따 주지. 저기 다른 놈들도 네 몸에 들어오고 싶어 해.'],
+];
+const RETURNING = [['narr', '맷돌이 또 세라를 뱉어냈다. 피 묻은 재가 아직 따뜻하다.'], ['sera', '다시. 이번엔 누구를 입고 갈까.']];
+const VIGNETTES = [
+  [['narr', '성유 저장고. 유리병마다 이름표가 붙어 있다. 대부분 아이의 이름이다.'], ['sera', '……이걸 마시고 기도했던 거야, 우리가.']],
+  [['narr', '고해실. 칸막이 너머에서 누군가 아직도 죄를 고백하고 있다. 들어 줄 신부는 오래전에 썩었다.'], ['sera', '들어 줄까. ……아니, 지금은 못 들어 줘.']],
+  [['narr', '순교자의 식당. 식탁 위에는 순교자가, 식탁 앞에는 그것을 먹던 수도사들이 굳어 있다.'], ['sera', '배고픔이 신앙보다 오래가는구나.']],
+  [['narr', '탑의 중턱. 창밖 도시의 굴뚝마다, 대성당으로 향하는 수레가 줄지어 있다.'], ['sera', '아직도 바치고 있어. 아무도 멈추라고 말하지 않았으니까.']],
+];
+const PRE_ELITE = [
+  ['narr', '종루. 바닥에 깔린 것은 돌이 아니라, 무릎 꿇은 채 굳은 참회자들이다.'],
+  ['nun', '쉿. 움직이지 마. 네가 움직인 만큼 종이 운다.'],
+  ['nun', () => `두 번 숨 쉬는 동안 ${tune.elite_bell_limit}번. 그만큼 울리면, 너도 바닥이 되는 거야.`],
+  ['sera', '……그럼 적게 움직이고, 깊게 베면 되겠네.'],
+];
+const PRE_BOSS = [
+  ['narr', '탑의 꼭대기. 맷돌의 축 위에, 거울 얼굴을 한 사내가 앉아 있다.'],
+  ['arch', '아아, 마지막 성녀. 네가 무엇을 하든, 나는 그것을 네게 돌려줄 것이다.'],
+  ['arch', '네가 휘두른 칼은 다음 턴 네 목에. 네가 입은 죽은 자는 다음 턴 내 어깨에.'],
+  ['arch', '그것이 기도다. 받은 만큼 돌려주는 것. 신은 그렇게 가르쳤고, 그래서 내가 먹었다.'],
+  ['sera', '그럼 내가 줄 건 하나야. 네가 돌려줄 수 없는 것.'],
+];
+function endingLines() {
+  const s = state.slots[0] || 'marta';
+  return [
+    ['narr', '거울이 깨지자, 그 안에서 사백 년 치 비명이 쏟아졌다.'],
+    ['arch', '……돌려받지 못한 기도는…… 어디로…… 가지……'],
+    [s, '네 몸으로 왔지. 여기, 이렇게.'],
+    ['narr', '세라의 몸에 간 금마다 영혼들이 자리를 잡았다. 맷돌은 멈추지 않았다. 축이 바뀌었을 뿐.'],
+    ['sera', '다음 성유는 누구의 몫이냐고? ……묻지 마.'],
+  ];
+}
+function deathLines() {
+  const s = state.slots[0] || 'marta';
+  return [
+    ['narr', '세라의 몸이 맷돌 아래로 끌려간다. 뼈가 갈리는 소리가 기도문처럼 길게 이어진다.'],
+    [s, '괜찮아. 맷돌은 너를 다시 뱉어낼 거야. 언제나 그랬듯이.'],
+    ['narr', '남은 재를 긁어모으면, 또 다른 영혼을 부를 수 있다.'],
+  ];
+}
+
+// ---- Floating text, ink, card flight ----------------------------------------------------------
+let fx = [], blots = [];
+function float(s, x, y, c = '#fff', size = 30) { fx.push({ s, x, y, c, size, t: 0 }); }
+function splat(x, y, n = 6, c = BLOOD) {
+  for (let i = 0; i < n; i++) blots.push({ x: x + (rng() - 0.5) * 80, y: y + (rng() - 0.5) * 70, r: 4 + rng() * 14, t: 0, c, k: rng() * 6 });
+}
+function updFx(dt) {
+  fx.forEach(f => { f.t += dt; f.y -= 40 * dt; }); fx = fx.filter(f => f.t < 1.2);
+  blots.forEach(b => b.t += dt); blots = blots.filter(b => b.t < 2.5);
+}
+function drawFx() {
+  for (const b of blots) {
+    ctx.globalAlpha = Math.max(0, 1 - b.t / 2.5) * 0.85; ctx.fillStyle = b.c; ctx.beginPath();
+    for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, rr = b.r * (0.6 + 0.5 * Math.abs(Math.sin(a * 3 + b.k))); ctx.lineTo(b.x + Math.cos(a) * rr, b.y + Math.sin(a) * rr); }
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (const f of fx) {
+    ctx.globalAlpha = Math.max(0, 1 - f.t / 1.2);
+    ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.font = `bold ${f.size}px ${FONT}`; ctx.textAlign = 'center';
+    ctx.strokeText(f.s, f.x, f.y); text(f.s, f.x, f.y, f.size, f.c, 'center', 'bold');
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---- Drawing helpers: rough pen ---------------------------------------------------------
+function P(pts, fill, stroke = INK, lw = 2.2) {
+  ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); ctx.save(); ctx.translate(0.9, -0.8); ctx.globalAlpha *= 0.45; ctx.stroke(); ctx.restore(); }
+}
+function L(pts, stroke = INK, lw = 2) {
+  ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+}
+function E(x, y, rx, ry, fill, stroke = INK, lw = 2) {
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function glow(c, b) { ctx.shadowColor = c; ctx.shadowBlur = CHEAP ? 0 : b; }
+function noGlow() { ctx.shadowBlur = 0; }
+function gear(x, y, r, teeth, c) {
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) { const a = i / (teeth * 2) * Math.PI * 2, rr = i % 2 ? r : r * 0.8; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.stroke();
+  E(x, y, r * 0.35, r * 0.35, null, c, 2);
+}
+
+// ---- Background: the cathedral --------------------------------------------------------------
+function drawCathedral(t, tint = '#1a0d10') {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#07070b'); g.addColorStop(0.55, tint); g.addColorStop(1, '#050405');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // rose window
+  ctx.save(); ctx.translate(640, 150); ctx.globalAlpha = 0.28;
+  const panes = ['#5a1210', '#1e2f55', '#6b5320', '#3c1a4a'];
+  for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, b = (i + 1) / 16 * Math.PI * 2; P([0, 0, Math.cos(a) * 120, Math.sin(a) * 120, Math.cos(b) * 120, Math.sin(b) * 120], panes[i % 4], '#000', 3); }
+  E(0, 0, 36, 36, '#2a0b0a', '#000', 4); ctx.restore();
+  // arches
+  ctx.fillStyle = '#060507';
+  for (let i = 0; i < 6; i++) {
+    const x = i * 256 - 40; ctx.beginPath(); ctx.moveTo(x, H); ctx.lineTo(x, 260); ctx.quadraticCurveTo(x + 70, 120, x + 140, 260); ctx.lineTo(x + 140, H); ctx.lineTo(x + 170, H); ctx.lineTo(x + 170, 230); ctx.quadraticCurveTo(x + 70, 60, x - 30, 230); ctx.lineTo(x - 30, H); ctx.fill();
+  }
+  // floor
+  ctx.fillStyle = '#0d0b0d'; ctx.fillRect(0, 432, W, H - 432);
+  L([0, 432, W, 432], '#2a2224', 2);
+  for (let i = 0; i < 14; i++) L([640 + (i - 7) * 40, 432, 640 + (i - 7) * 160, H], 'rgba(60,45,45,.35)', 1);
+  // candles
+  for (const cx of [90, 1190]) {
+    for (let k = 0; k < 3; k++) {
+      const x = cx + (k - 1) * 22, h = 40 + k * 12;
+      P([x - 5, 432, x - 5, 432 - h, x + 5, 432 - h, x + 5, 432], '#cfc2a4', INK, 1.5);
+      glow('#ffb347', 18); P([x, 432 - h - 16 - Math.sin(t * 6 + k) * 2, x - 4, 432 - h - 4, x + 4, 432 - h - 4], '#ffcf6a', null); noGlow();
+    }
+  }
+  vignette();
+}
+function vignette() {
+  const v = ctx.createRadialGradient(640, 360, 250, 640, 360, 760);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.75)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+// ---- Figures: the saintess and her soul forms --------------------------------------------------
+function drawSaint(x, y, s, soul, t, alpha = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.globalAlpha *= alpha;
+  const sc = soul ? SOULS[soul].color : null;
+  if (soul === 'twins') { // the second shadow
+    ctx.save(); ctx.translate(-50, 4); ctx.globalAlpha *= 0.42; saintBody('#9bb8d4', '#5f7a96', t); ctx.restore();
+  }
+  if (sc) { glow(sc, 30); }
+  saintBody(soul === 'marta' ? '#d6c3b0' : BONE, BONE_D, t);
+  noGlow();
+  if (soul) { // cracks where the soul leaks out
+    glow(sc, 14);
+    L([-8, -140, -2, -110, -12, -80, -4, -50], sc, 2.5); L([14, -128, 8, -96, 18, -70], sc, 2.5); L([-20, -40, -10, -20, -18, 0], sc, 2);
+    noGlow();
+  }
+  const sway = Math.sin(t * 1.6) * 2;
+  if (soul === 'marta') {
+    P([-24, -168, -30, -196, -14, -214, 14, -214, 30, -196, 24, -168, 18, -150, -18, -150], '#5e1712'); // red hood
+    E(0, -182, 13, 16, '#ece2d0'); L([-6, -184, -1, -182], INK, 2); L([4, -184, 8, -182], INK, 2); L([5, -192, -4, -176], '#8e1f1a', 2);
+    P([22, -128, 66, -112 + sway, 72, -100 + sway, 26, -112], '#3a2a24'); // iron arm
+    ctx.beginPath(); ctx.arc(84, -96 + sway, 16, Math.PI * 1.1, Math.PI * 0.35, false); ctx.strokeStyle = '#c9c4bb'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+    L([66, -110 + sway, 78, -60, 70, -20], '#6d6458', 3); // chain
+    E(-26, -138, 14, 20, null, '#b89a6a', 4); L([-26, -118, -30, -70], '#b89a6a', 4); // noose
+  } else if (soul === 'thea') {
+    glow(sc, 12); gear(0, -192, 42, 12, sc); gear(30, -222, 16, 8, sc); noGlow();
+    E(0, -110, 14, 14, '#2a2418', sc, 2.5); L([0, -110, 0, -120], sc, 2); L([0, -110, 8, -106], sc, 2);
+  } else if (soul === 'twins') {
+    L([0, -200, 0, -164], '#86b0d6', 2.5);
+    P([28, -110, 56, -70, 50, -66, 24, -104], '#c8d8e8'); P([-28, -110, -56, -70, -50, -66, -24, -104], '#c8d8e8');
+  } else if (soul === 'bar') {
+    P([-26, -164, 26, -164, 20, -204, -20, -204], '#5c4630'); // inverted helm
+    for (let i = -2; i <= 2; i++) P([i * 10 - 4, -164, i * 10 + 4, -164, i * 10, -146], '#8c6a44');
+    L([-14, -188, 14, -188], '#ffcc88', 3);
+    P([-44, -146, -20, -152, -20, -128, -48, -124], '#6e5236'); P([44, -146, 20, -152, 20, -128, 48, -124], '#6e5236');
+    P([52, -10, 58, -10, 60, -170, 50, -170], '#a9a294'); P([44, -60, 66, -60, 66, -54, 44, -54], '#6e5236'); // sword held point up
+  } else if (soul === 'noel') {
+    P([-26, -150, -18, -158, -10, -150, 0, -158, 10, -150, 18, -158, 26, -150, 18, -142, -18, -142], '#6d8a3e'); // ruff
+    P([-20, -112, 20, -112, 14, -72, -14, -72], '#2a0a0a'); // torso maw
+    for (let i = 0; i < 5; i++) { P([-16 + i * 8, -112, -12 + i * 8, -100, -8 + i * 8, -112], '#efe8d6', INK, 1); P([-16 + i * 7, -72, -12 + i * 7, -84, -8 + i * 7, -72], '#efe8d6', INK, 1); }
+    L([-6, -176, 6, -170], INK, 1.5); L([-6, -170, 6, -176], INK, 1.5);
+  } else if (soul === 'or') {
+    glow(sc, 10);
+    for (let i = 0; i < 5; i++) { L([-30 + i * 3, -96, -60 + i * 18, -330], sc, 1.3); L([30 - i * 3, -96, 60 - i * 18 + sway, -330], sc, 1.3); }
+    noGlow();
+    P([-40, -100, -34, -88, -40, -76, -46, -88], '#d8c8f0');
+  }
+  ctx.restore();
+}
+function saintBody(robe, shade, t) {
+  P([-50, 0, -32, -120, -22, -150, 22, -150, 32, -120, 50, 0], robe);
+  P([-50, 0, -32, -120, -22, -150, -6, -150, -16, -100, -24, 0], shade, null);
+  L([-14, -10, -8, -120], 'rgba(0,0,0,.35)', 1.5); L([14, -10, 10, -120], 'rgba(0,0,0,.35)', 1.5);
+  P([-22, -130, -40, -80, -30, -76, -16, -116], robe); P([22, -130, 40, -80, 30, -76, 16, -116], robe); // sleeves
+  // cracked halo
+  ctx.beginPath(); ctx.arc(0, -194, 30, Math.PI * 0.85, Math.PI * 2.05); ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.stroke();
+  L([22, -214, 28, -206, 25, -200], GOLD, 2);
+  P([-18, -150, -22, -178, -12, -204, 12, -204, 22, -178, 18, -150], '#efe7d6'); // veil
+  E(0, -178, 11, 14, '#f3ebdc', INK, 1.5);
+  L([-6, -180, -2, -179], INK, 2); L([3, -179, 7, -180], INK, 2);
+  L([-3, -170, 3, -170], '#7a2020', 1.5);
+  // ritual blade
+  P([34, -78, 38, -78, 38, -10, 36, -2, 34, -10], '#b8b2a6', INK, 1.2); L([28, -78, 44, -78], GOLD, 3);
+}
+
+// ---- Figures: enemies (each its own outline) --------------------------------------------------
+function drawCorpse(x, y, s, t, hurt = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); if (hurt) ctx.translate(Math.sin(hurt * 60) * 4, 0);
+  const b = Math.sin(t * 2) * 3;
+  L([-58, 0, -70, -230], '#5a4a36', 5); // staff
+  P([-80, -236, -60, -250, -62, -224], '#d8d0bc'); E(-70, -222, 8, 6, '#d8d0bc'); // bone bundle
+  P([-30, 0, -40, -80, -10, -150 + b, 40, -170 + b, 56, -140 + b, 40, -90, 34, 0], '#5d6152');
+  P([-6, -150 + b, 10, -196 + b, 46, -200 + b, 58, -168 + b, 40, -150 + b], '#3f4236'); // hood
+  E(30, -174 + b, 9, 7, '#1a1a14', null); E(34, -175 + b, 2.5, 2.5, '#d9e0a0', null);
+  for (let i = 0; i < 4; i++) L([0 + i * 8, -120 + b, 20 + i * 6, -112 + b], '#c9c2aa', 2);
+  P([-10, -110 + b, -46, -150, -56, -140, -50, -134], '#5d6152'); // arm to staff
+  for (let i = 0; i < 3; i++) L([-56, -144 + i * 4, -66, -150 + i * 5], '#d8d0bc', 2);
+  E(12, -90 + b, 7, 9, '#c8b48a', INK, 1.5); L([8, -94 + b, 16, -86 + b], INK, 1); // shell badge
+  ctx.restore();
+}
+function drawApprentice(x, y, s, t, hurt = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); if (hurt) ctx.translate(Math.sin(hurt * 60) * 4, 0);
+  const sw = Math.sin(t * 3) * 0.25;
+  P([-30, 0, -20, -90, 20, -90, 30, 0], '#1d1a22'); P([-16, -90, 16, -90, 10, -82, -10, -82], '#e6dfcf');
+  E(0, -106, 16, 18, '#e9dfcb'); P([-17, -110, 17, -110, 17, -100, -17, -100], '#9b1d18', INK, 1.5);
+  P([-18, -118, 0, -132, 18, -118, 14, -108, -14, -108], '#1d1a22');
+  ctx.save(); ctx.translate(-26, -70); ctx.rotate(sw);
+  L([0, 0, 0, 30], '#6d5a3c', 2); P([-14, 58, -10, 36, -4, 30, 4, 30, 10, 36, 14, 58], '#a88440'); E(0, 60, 4, 4, '#5a4420');
+  ctx.restore();
+  P([-20, -80, -30, -66, -22, -62], '#1d1a22');
+  ctx.restore();
+}
+function drawElite(x, y, s, t, hurt = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); if (hurt) ctx.translate(Math.sin(hurt * 60) * 4, 0);
+  const b = Math.sin(t * 1.4) * 2;
+  P([-90, 0, -70, -40, -60, -150, -40, -220, 40, -220, 60, -150, 70, -40, 90, 0], '#4f3d27'); // the bell
+  P([-90, 0, -70, -40, 70, -40, 90, 0], '#2a2016', INK, 2);
+  L([-50, -180, -30, -120, -46, -70], '#1c150e', 2); L([30, -200, 44, -150], '#1c150e', 2);
+  P([-40, -220, -20, -246, 20, -246, 40, -220], '#3a2c1c'); E(0, -250, 10, 6, '#3a2c1c');
+  glow('#ff4a2a', 14); E(-14, -20 + b, 5, 3, '#ff6a3a', null); E(14, -20 + b, 5, 3, '#ff6a3a', null); noGlow();
+  for (const sx of [-1, 1]) { // arms and chains
+    P([sx * 64, -130, sx * 108, -100, sx * 104, -88, sx * 60, -112], '#3b3328');
+    for (let i = 0; i < 5; i++) E(sx * (70 + i * 6), -60 + i * 12, 5, 7, null, '#6f6658', 2);
+  }
+  L([-108, -96, -150, -200], '#4a3a26', 6); P([-170, -210, -130, -220, -126, -196, -166, -188], '#5a5045'); // hammer
+  ctx.restore();
+}
+function drawBoss(x, y, s, t, hurt = 0, phase = 1, worn = null) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); if (hurt) ctx.translate(Math.sin(hurt * 60) * 4, 0);
+  const b = Math.sin(t * 1.2) * 3;
+  if (worn) { glow(SOULS[worn].color, 40); }
+  P([-80, 0, -50, -170 + b, -26, -230 + b, 26, -230 + b, 50, -170 + b, 80, 0], '#2a0c10');
+  noGlow();
+  P([-80, 0, -50, -170 + b, -36, -170 + b, -56, 0], '#5a1a1a', null);
+  L([-6, -228 + b, -12, 0], GOLD, 3); L([6, -228 + b, 12, 0], GOLD, 3);
+  P([-50, -170 + b, -100, -90, -92, -80, -40, -140], '#3a1014'); P([50, -170 + b, 100, -90, 92, -80, 40, -140], '#3a1014');
+  L([-96, -86, -110, -320], GOLD, 4); // crozier
+  ctx.save(); ctx.translate(-110, -334); P([0, -22, 14, 0, 0, 22, -14, 0], '#bfc6cc', GOLD, 2); ctx.restore();
+  // mitre of stained glass
+  const mt = -262 + b;
+  P([-26, -230 + b, -30, mt, 0, mt - 50, 30, mt, 26, -230 + b], '#1a1020', GOLD, 2.5);
+  const glass = ['#8a1a16', '#203a78', '#8a6a1c', '#4a2068'];
+  for (let i = 0; i < 4; i++) P([-22 + i * 11, -234 + b, -22 + i * 11 + 11, -234 + b, (i - 1.5) * 5, mt - 30], glass[i], INK, 1.2);
+  // the mirror face
+  ctx.save(); ctx.beginPath(); ctx.ellipse(0, -206 + b, 20, 26, 0, 0, Math.PI * 2);
+  const mg = ctx.createLinearGradient(-20, -230, 20, -180); mg.addColorStop(0, '#e6eef2'); mg.addColorStop(1, '#7f8a94');
+  ctx.fillStyle = mg; ctx.fill(); ctx.clip();
+  ctx.globalAlpha = 0.65; drawSaint(0, -180 + b, 0.18, worn, t); ctx.globalAlpha = 1;
+  if (phase === 2) { L([-14, -228 + b, 2, -206 + b, -6, -186 + b], INK, 2); L([2, -206 + b, 18, -196 + b], INK, 2); }
+  ctx.restore();
+  E(0, -206 + b, 20, 26, null, GOLD, 3);
+  ctx.restore();
+}
+function drawEnemy(kind, x, y, s, t, hurt, e) {
+  if (kind === 'corpse') drawCorpse(x, y, s, t, hurt);
+  else if (kind === 'apprentice') drawApprentice(x, y, s, t, hurt);
+  else if (kind === 'elite') drawElite(x, y, s, t, hurt);
+  else drawBoss(x, y, s, t, hurt, e ? e.phase : 1, e ? e.worn : null);
+}
+
+// ---- Portraits (dialogue and medallions) ------------------------------------------------------
+function archFrame(x, y, w, h, c = GOLD) {
+  ctx.beginPath(); ctx.moveTo(x - w / 2, y + h / 2); ctx.lineTo(x - w / 2, y - h / 2 + w / 2);
+  ctx.quadraticCurveTo(x - w / 2, y - h / 2, x, y - h / 2 - 6); ctx.quadraticCurveTo(x + w / 2, y - h / 2, x + w / 2, y - h / 2 + w / 2);
+  ctx.lineTo(x + w / 2, y + h / 2); ctx.closePath();
+}
+function drawPortrait(id, x, y, w, h, t, lit = true) {
+  ctx.save();
+  archFrame(x, y, w, h); ctx.fillStyle = '#100c0e'; ctx.fill(); ctx.clip();
+  const g = ctx.createRadialGradient(x, y - h * 0.1, 4, x, y, h * 0.7);
+  g.addColorStop(0, SOULS[id] ? SOULS[id].color + '55' : '#3a2a2a'); g.addColorStop(1, '#0a0809');
+  ctx.fillStyle = g; ctx.fillRect(x - w, y - h, w * 2, h * 2);
+  const k = h / 160; ctx.translate(x, y + h / 2); ctx.scale(k, k);
+  bust(id, t);
+  ctx.restore();
+  ctx.save(); archFrame(x, y, w, h); ctx.strokeStyle = lit ? GOLD : '#4a4038'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  if (!lit) { ctx.save(); archFrame(x, y, w, h); ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fill(); ctx.restore(); }
+}
+function bust(id, t) { // local coords: (0,0) is the bottom centre, about 160 tall
+  const skin = '#ece2cf';
+  const shoulders = (c) => P([-60, 0, -48, -46, -20, -60, 20, -60, 48, -46, 60, 0], c);
+  if (id === 'sera') {
+    shoulders('#cfc4ae'); ctx.beginPath(); ctx.arc(0, -112, 40, Math.PI * 0.8, Math.PI * 2.1); ctx.strokeStyle = GOLD; ctx.lineWidth = 4; ctx.stroke();
+    P([-30, -58, -36, -100, -22, -140, 22, -140, 36, -100, 30, -58], '#efe7d6'); E(0, -96, 18, 23, skin, INK, 2);
+    L([-9, -100, -3, -99], INK, 2.5); L([4, -99, 10, -100], INK, 2.5); L([-4, -84, 4, -84], '#7a2020', 2);
+  } else if (id === 'marta') {
+    shoulders('#3a1a16'); P([-34, -56, -40, -112, -20, -146, 20, -146, 40, -112, 34, -56], '#5e1712');
+    E(0, -96, 17, 22, skin, INK, 2); L([-9, -100, -3, -98], INK, 2.5); L([4, -98, 10, -100], INK, 2.5); L([6, -112, -6, -84], '#8e1f1a', 2.5);
+    E(0, -66, 22, 8, null, '#b89a6a', 4);
+  } else if (id === 'thea') {
+    gear(0, -110, 52, 12, '#dcae48'); shoulders('#1c1a1e'); P([-30, -58, -32, -128, 32, -128, 30, -58], '#f0eadc'); P([-36, -128, 36, -128, 30, -142, -30, -142], '#1c1a1e');
+    E(0, -96, 17, 21, skin, INK, 2); E(6, -100, 7, 7, null, '#dcae48', 2); L([-9, -100, -3, -100], INK, 2.5);
+  } else if (id === 'twins') {
+    shoulders('#2c3a4c');
+    for (const sx of [-1, 1]) { P([sx * 22 - 22, -60, sx * 22 - 24, -120, sx * 22, -136, sx * 22 + 24, -120, sx * 22 + 22, -60], '#a8c4de'); E(sx * 22, -96, 14, 18, skin, INK, 2); L([sx * 22 - 6, -98, sx * 22 - 1, -98], INK, 2); L([sx * 22 + 2, -98, sx * 22 + 7, -98], INK, 2); }
+    L([0, -140, 0, -60], '#86b0d6', 2);
+  } else if (id === 'bar') {
+    shoulders('#5c4630'); P([-36, -56, 36, -56, 30, -136, -30, -136], '#6e5236');
+    for (let i = -3; i <= 3; i++) P([i * 10 - 4, -56, i * 10 + 4, -56, i * 10, -38], '#8c6a44');
+    L([-20, -104, 20, -104], '#ffcc88', 4);
+  } else if (id === 'noel') {
+    shoulders('#24301a'); P([-40, -60, -28, -70, -14, -60, 0, -70, 14, -60, 28, -70, 40, -60, 28, -50, -28, -50], '#6d8a3e');
+    E(0, -98, 18, 22, skin, INK, 2); P([-16, -116, 0, -128, 16, -116, 18, -104, -18, -104], '#4a3420');
+    L([-9, -100, -3, -100], INK, 2.5); L([3, -100, 9, -100], INK, 2.5);
+    for (let i = 0; i < 4; i++) L([-8 + i * 5, -88, -6 + i * 5, -82], INK, 1.5); L([-10, -85, 10, -85], INK, 1.5);
+  } else if (id === 'or') {
+    shoulders('#2a1c3a'); P([-34, -50, -36, -110, -20, -142, 20, -142, 36, -110, 34, -50], '#3d2a52');
+    E(0, -96, 16, 21, skin, INK, 2); L([-9, -98, -3, -98], INK, 2.5); L([3, -98, 9, -98], INK, 2.5);
+    glow('#b08ee0', 10); for (let i = 0; i < 6; i++) L([-50 + i * 20, 0, -40 + i * 16, -170], '#b08ee0', 1.2); noGlow();
+  } else if (id === 'nun') {
+    shoulders('#3b2f22'); P([-40, -56, -30, -120, -14, -150, 14, -150, 30, -120, 40, -56], '#4f3d27');
+    glow('#ff4a2a', 10); E(-8, -100, 4, 3, '#ff6a3a', null); E(8, -100, 4, 3, '#ff6a3a', null); noGlow();
+    for (let i = 0; i < 4; i++) E(-30 + i * 20, -40, 6, 8, null, '#6f6658', 2);
+  } else if (id === 'arch') {
+    shoulders('#2a0c10'); L([-6, -60, -10, 0], GOLD, 3); L([6, -60, 10, 0], GOLD, 3);
+    P([-24, -84, -28, -130, 0, -170, 28, -130, 24, -84], '#1a1020', GOLD, 2.5);
+    ctx.save(); ctx.beginPath(); ctx.ellipse(0, -96, 20, 25, 0, 0, Math.PI * 2); ctx.fillStyle = '#c9d2d8'; ctx.fill(); ctx.restore(); E(0, -96, 20, 25, null, GOLD, 3);
+  }
+}
+
+// ---- Stained-glass intent ------------------------------------------------------------------
+function drawGlass(x, y, r, kind, t) {
+  const sets = { atk: ['#7a1410', '#a3261c', '#5a0e0c'], def: ['#1d3360', '#2c4e8a', '#152442'], skill: ['#6e5418', '#a4802a', '#4c3a10'], bell: ['#6e5418', '#a4802a', '#7a1410'], toll: ['#2a0606', '#7a1410', '#000'], mirror: ['#3c4a58', '#8a99a8', '#20272e'], none: ['#222', '#333', '#111'] };
+  const cs = sets[kind] || sets.none;
+  ctx.save(); ctx.translate(x, y);
+  glow(cs[1], 16 + Math.sin(t * 3) * 6);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2, b = (i + 1) / 10 * Math.PI * 2 - Math.PI / 2; P([0, 0, Math.cos(a) * r, Math.sin(a) * r, Math.cos(b) * r, Math.sin(b) * r], cs[i % 3], '#0a0606', 2.5); }
+  noGlow();
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 - Math.PI / 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.stroke();
+  const ic = '#f4ead4';
+  if (kind === 'atk') { P([-4, 14, -4, -18, 0, -24, 4, -18, 4, 14], ic, INK, 1.5); L([-12, 12, 12, 12], ic, 4); }
+  else if (kind === 'def') P([-14, -16, 14, -16, 12, 4, 0, 18, -12, 4], ic, INK, 1.5);
+  else if (kind === 'skill') { P([0, -18, 6, -4, 20, 0, 6, 4, 0, 18, -6, 4, -20, 0, -6, -4], ic, INK, 1.5); }
+  else if (kind === 'bell') { P([-14, 12, -10, -6, -6, -14, 6, -14, 10, -6, 14, 12], ic, INK, 1.5); E(0, 15, 3, 3, ic); }
+  else if (kind === 'toll') { E(0, -4, 12, 12, ic, INK, 1.5); E(-5, -6, 3, 3, INK, null); E(5, -6, 3, 3, INK, null); P([-6, 6, 6, 6, 4, 14, -4, 14], ic, INK, 1); }
+  else if (kind === 'mirror') { E(0, 0, 11, 15, '#dfe6ea', INK, 2); L([-4, -8, 4, 6], '#ffffff', 2); }
+  ctx.restore();
+}
+
+// ---- Run, map and combat state ---------------------------------------------------------------
+let scene, state;
+function defaultSlots() { return save.owned.slice(0, tune.soul_slots); }
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', hp: tune.player_hp, max: tune.player_hp, deck: [], slots: defaultSlots(),
+    map: null, row: -1, col: 0, sel: 0, ashRun: 0, story: null, c: null, weekly: false, vig: save.runs % VIGNETTES.length, msg: '', msgT: 0, banner: null, rest: null, reward: null };
+}
+function startRun() {
+  state.deck = STARTER.concat(state.slots.map(s => SOULS[s].card));
+  state.hp = state.max = tune.player_hp;
+  if (state.weekly) seed = WEEK * 7919 + 13;
+  state.map = genMap();
+  state.row = -1; state.col = 0; state.sel = 0;
+  save.runs++; writeSave();
+  scene = 'map';
+}
+function genMap() {
+  const kinds = [['fight'], ['fight'], shuffle(['fight', 'story', 'rest']), shuffle(['elite', 'fight']), shuffle(['rest', 'story', 'fight']), ['rest'], ['boss']];
+  const rows = kinds.map(r => r.map((k, i) => ({ kind: k, x: r.length === 1 ? 0.5 : i / (r.length - 1), links: [], enemy: k === 'fight' ? null : k })));
+  rows[0][0].enemy = 'corpse'; rows[1][0].enemy = 'apprentice';
+  for (let r = 2; r < rows.length; r++) for (const n of rows[r]) if (n.kind === 'fight') n.enemy = pick(['corpse', 'apprentice']);
+  for (let r = 0; r < rows.length - 1; r++) {
+    const a = rows[r], b = rows[r + 1];
+    a.forEach(n => { b.forEach((m, j) => { if (Math.abs(n.x - m.x) <= 0.5) n.links.push(j); }); if (!n.links.length) n.links.push(0); });
+    b.forEach((m, j) => { if (!a.some(n => n.links.includes(j))) { let best = 0; a.forEach((n, i) => { if (Math.abs(n.x - m.x) < Math.abs(a[best].x - m.x)) best = i; }); a[best].links.push(j); } });
+  }
+  return rows;
+}
+function mapOptions() { return state.row < 0 ? state.map[0].map((_, i) => i) : state.map[state.row][state.col].links; }
+function goNode(r, i) {
+  state.row = r; state.col = i;
+  const n = state.map[r][i];
+  if (n.kind === 'fight') startCombat(n.enemy, r);
+  else if (n.kind === 'elite') tellStory(PRE_ELITE, () => startCombat('elite', r));
+  else if (n.kind === 'boss') tellStory(PRE_BOSS, () => startCombat('boss', r));
+  else if (n.kind === 'rest') { state.rest = { mode: 'choose' }; scene = 'rest'; }
+  else if (n.kind === 'story') {
+    const vg = VIGNETTES[state.vig % VIGNETTES.length]; state.vig++;
+    const s = state.slots[state.vig % state.slots.length];
+    tellStory(vg.concat(SOULS[s].talk.map(l => [s, l])), () => { scene = 'map'; });
+  }
+}
+function tellStory(lines, done) { state.story = { lines, i: 0, t: 0, done }; scene = 'story'; }
+
+function startCombat(kind, row) {
+  const def = ENEMIES[kind];
+  const scale = kind === 'boss' ? 1 : 1 + tune.floor_hp_up * Math.max(0, row - 1);
+  const hp = Math.round(v(def.hp) * scale);
+  const e = { kind, name: def.name, hp, max: hp, block: 0, str: 0, idx: 0, intent: null, delayed: false, cancelled: false, soften: 0,
+    hurt: 0, phase: 1, worn: null, mirrorQ: [], gauge: 0, groggy: 0, lastCards: 0 };
+  state.c = { e, t: 0, hand: [], draw: shuffle(state.deck.slice()), disc: [], gone: [], ap: 0, block: 0, str: 0, worn: -1, possUsed: 0,
+    cards: 0, played: [], twinUsed: false, dupNext: 0, penalty: 0, penaltyNext: 0, thread: false, grudge: 0, blockGrudge: false, lineBonus: 0,
+    queue: [], qt: 0, over: false, chain: 0, drag: null, wornAtEnd: null, orUsed: false, bark: null, flying: [], turn: 0 };
+  scene = 'play';
+  startPlayerTurn();
+}
+const C = () => state.c;
+const wornSoul = () => { const c = C(); return c.worn >= 0 ? state.slots[c.worn] : null; };
+function lineOf(e) { return Math.floor(e.max * ((e.kind === 'boss' ? tune.marta_line_boss : tune.marta_line) + C().lineBonus)); }
+function intentOf(e) {
+  const def = ENEMIES[e.kind];
+  if (e.kind === 'boss') return bossIntent(e);
+  const p = def.pattern(); return p[e.idx % p.length];
+}
+function bossIntent(e) {
+  const q = e.mirrorQ;
+  let list = [];
+  if (e.phase === 1 && q.length >= 1) list = q[q.length - 1].slice().reverse();
+  if (e.phase === 2 && q.length >= 2) list = q[q.length - 2].slice();
+  return { mirror: list };
+}
+function intentType(e) {
+  const it = e.intent;
+  if (e.kind === 'boss') {
+    if (!it.mirror.length) return 'atk';
+    if (it.mirror.some(id => CARDS[id].type === 'atk' && CARDS[id].dmg)) return 'atk';
+    if (it.mirror.some(id => CARDS[id].block)) return 'def';
+    return 'skill';
+  }
+  if (it.dmg || it.bell) return 'atk';
+  if (it.block) return 'def';
+  return 'skill';
+}
+function intentHits(e) { // [{dmg}] the blows this intent will land, as of now
+  const c = C(), it = e.intent, out = [];
+  if (!it || e.delayed || e.cancelled) return out;
+  if (e.kind === 'boss') {
+    const list = mirrorList(e);
+    if (!it.mirror.length) out.push(tune.boss_judgement + e.str - e.soften);
+    for (const id of list) { const cd = CARDS[id]; if (cd.dmg && !cd.special) for (let h = 0; h < (cd.hits || 1); h++) out.push(v(cd.dmg) + e.str + (e.phase === 2 ? tune.boss_shard : 0) - e.soften); }
+  } else {
+    if (it.bell) out.push(c.cards * tune.apprentice_bell);
+    if (it.dmg) for (let h = 0; h < (it.hits || 1); h++) out.push(it.dmg + e.str - e.soften);
+  }
+  return out.map(d => Math.max(0, d));
+}
+function mirrorList(e) { const l = e.intent.mirror.slice(); if (e.worn === 'twins' && l.length) l.unshift(l[0]); return l; }
+
+function startPlayerTurn() {
+  const c = C(), e = c.e;
+  c.turn++;
+  c.block = 0; c.ap = tune.ap_per_turn; c.possUsed = 0; c.cards = 0; c.played = []; c.twinUsed = false; c.dupNext = 0; c.thread = false; c.blockGrudge = false; c.orUsed = false; c.chain = 0;
+  e.soften = 0;
+  if (e.kind === 'boss') {
+    e.worn = c.wornAtEnd;
+    if (e.phase === 1 && e.hp <= e.max / 2) { e.phase = 2; float('거울에 금이 간다: 반사가 두 턴 늦게, 순서대로', 640, 250, '#e6eef2', 24); }
+  }
+  if (e.delayed) e.delayed = false;
+  else { e.intent = intentOf(e); }
+  e.cancelled = false;
+  drawCards(tune.hand_size - c.penaltyNext);
+  if (c.penaltyNext) say(`쌍둥이의 대가: 손패 -${c.penaltyNext}`);
+  c.penaltyNext = 0;
+}
+function drawCards(n) {
+  const c = C();
+  for (let i = 0; i < n; i++) {
+    if (!c.draw.length) { if (!c.disc.length) return; c.draw = shuffle(c.disc); c.disc = []; }
+    if (c.hand.length >= 10) return;
+    c.hand.push(c.draw.pop());
+  }
+}
+function say(s) { state.msg = s; state.msgT = 2.4; }
+function canPlay(id) {
+  const c = C(), cd = CARDS[id];
+  if (cd.soul && wornSoul() !== cd.soul) return `${SOULS[cd.soul].name} 빙의 필요`;
+  if (cd.cost > c.ap) return 'AP 부족';
+  if (cd.hp && v(cd.hp) >= state.hp) return 'HP 부족';
+  return '';
+}
+function playCard(i) {
+  const c = C(), e = c.e; if (c.over || c.queue.length) return;
+  const id = c.hand[i]; if (!id) return;
+  const why = canPlay(id); if (why) { say(why); tone(140, 0.08, 'square', 0.1); return; }
+  const cd = CARDS[id];
+  c.ap -= cd.cost; c.hand.splice(i, 1); if (!cd.eth) c.disc.push(id);
+  c.cards++; c.played.push(id); sfx.card();
+  c.flying.push({ id, t: 0 });
+  if (cd.hp) { state.hp -= v(cd.hp); float(`-${v(cd.hp)}`, 330, 230, '#ff5a4a', 26); splat(330, 300, 3); }
+  if (e.worn === 'or' && cd.type === 'atk' && !c.orUsed) { c.orUsed = true; say('거울 실: 첫 공격 카드가 묶여 무효'); float('무효', 900, 220, '#b08ee0'); return checkEnd(); }
+  let times = 1;
+  if (c.thread) {
+    c.thread = false;
+    if (cd.type === intentType(e)) {
+      e.cancelled = true; c.block += tune.or_block; gaugeUp(1);
+      float('실이 끊어졌다: 둘 다 무효', 640, 260, '#b08ee0', 26); say(`같은 유형(${TYPE_NAME[cd.type]}): 카드와 적 행동이 함께 사라졌다. 막기 +${tune.or_block}`);
+      return checkEnd();
+    }
+    times = 2; say('다른 유형: 실이 당겨져 카드가 두 번');
+  }
+  if (wornSoul() === 'twins' && !c.twinUsed) { c.twinUsed = true; times++; c.penaltyNext++; }
+  if (c.dupNext) { times += c.dupNext; c.penaltyNext += c.dupNext; c.dupNext = 0; }
+  for (let k = 0; k < times && !c.over; k++) resolveCard(id);
+  checkEnd();
+}
+function resolveCard(id) {
+  const c = C(), e = c.e, cd = CARDS[id];
+  if (id === 'execute') {
+    if (e.hp <= lineOf(e)) { e.hp = 0; float('처형', 900, 200, '#ff4030', 48); splat(900, 260, 14); sfx.kill(); }
+    else hitEnemy(tune.c_execute_miss);
+    return;
+  }
+  if (id === 'stopclock') { e.delayed = true; float('태엽 멈춤', 900, 210, '#dcae48'); say('적의 이번 행동이 다음 턴으로 밀렸다'); return; }
+  if (id === 'shadow') { c.dupNext++; float('그림자', 330, 200, '#86b0d6'); return; }
+  if (id === 'backflow') { const g = Math.round(c.grudge); c.grudge = 0; if (g > 0) hitEnemy(g, true); else say('쌓인 원한이 없다'); return; }
+  if (id === 'devour') {
+    const opts = c.hand.map((h, j) => j).filter(j => !CARDS[c.hand[j]].eth);
+    if (!opts.length) { say('먹을 카드가 없다'); return; }
+    const j = pick(opts); const eaten = c.hand.splice(j, 1)[0]; c.gone.push(eaten);
+    c.str += tune.c_devour_str; c.ap += 1; float(`${CARDS[eaten].name}을(를) 먹었다`, 330, 200, '#8fb34c', 22); return;
+  }
+  if (id === 'hymnteeth') { hitEnemy(tune.c_hymn_dmg + c.str * tune.c_hymn_per_str, true); return; }
+  if (id === 'bind') { c.thread = true; float('실 묶기', 330, 200, '#b08ee0'); say('다음 카드가 적의 행동과 묶인다'); return; }
+  if (id === 'verdict') { e.block = 0; }
+  if (cd.dmg) {
+    let base = v(cd.dmg);
+    if (id === 'lonely' && c.cards === 1) base = tune.c_lonely_first;
+    for (let h = 0; h < (cd.hits || 1) && e.hp > 0; h++) hitEnemy(base);
+  }
+  if (cd.block) { c.block += v(cd.block); float(`+${v(cd.block)} 막기`, 330, 240, '#9cc0ff', 24); sfx.block(); }
+  if (cd.str) { c.str += v(cd.str); float(`힘 +${v(cd.str)}`, 330, 210, '#ffcf6a', 24); }
+  if (cd.draw) drawCards(v(cd.draw));
+  if (cd.ap) c.ap += v(cd.ap);
+  if (id === 'noose') c.lineBonus += tune.noose_line_up;
+  if (id === 'invshield') c.blockGrudge = true;
+  if (id === 'cutthread' && intentType(e) === 'atk') { e.soften += tune.c_cut_soften; say(`적의 타격이 각각 -${tune.c_cut_soften}`); }
+}
+function hitEnemy(base, noStr = false) {
+  const c = C(), e = c.e;
+  let d = base + (noStr ? 0 : c.str);
+  if (wornSoul() === 'marta' && e.hp <= lineOf(e)) d *= 1 + tune.marta_bonus;
+  if (e.kind === 'boss' && e.groggy <= 0) d *= 1 - tune.boss_armor;
+  d = Math.max(0, Math.floor(d));
+  const ab = Math.min(e.block, d); e.block -= ab; const rest = d - ab;
+  e.hp = Math.max(0, e.hp - rest); e.hurt = 0.25; c.chain++;
+  float(rest ? `${rest}` : '막힘', 900 + (rng() - 0.5) * 60, 220 - c.chain * 6, rest ? '#ffe8c8' : '#9cc0ff', 30 + Math.min(c.chain, 8) * 2);
+  if (rest) splat(900, 280, 4 + Math.min(c.chain, 6)); sfx.hit(c.chain);
+  if (e.kind === 'boss' && e.worn === 'bar' && rest > 0) { const back = Math.round(rest * tune.boss_bar_reflect); if (back) hitPlayer(back, '원한 반사'); }
+}
+function hitPlayer(d, label = '') {
+  const c = C();
+  d = Math.max(0, Math.round(d));
+  const ab = Math.min(c.block, d); c.block -= ab; const rest = d - ab;
+  state.hp = Math.max(0, state.hp - rest);
+  if (wornSoul() === 'bar') c.grudge += rest * tune.bar_store;
+  if (c.blockGrudge) c.grudge += ab;
+  float(rest ? `-${rest}` : '막아냄', 330 + (rng() - 0.5) * 50, 220, rest ? '#ff5a4a' : '#9cc0ff', 30);
+  if (label) float(label, 330, 180, '#ffcf6a', 20);
+  if (rest) { splat(330, 290, 6); sfx.hurt(); } else sfx.block();
+  return rest;
+}
+function gaugeUp(n) {
+  const c = C(), e = c.e; if (e.kind !== 'boss' || e.groggy > 0) return;
+  e.gauge += n;
+  if (e.gauge >= tune.boss_groggy_max) { e.gauge = 0; e.groggy = c.queue.length ? 1 : 2; float('그로기!', 900, 160, '#ffcf6a', 44); say('대주교가 비틀거린다: 지금은 피해가 온전히 들어간다'); sfx.bell(); }
+}
+function possess(slot) {
+  const c = C(), e = c.e; if (c.over || c.queue.length) return;
+  if (slot >= state.slots.length) return;
+  if (c.worn === slot) { say('이미 입고 있다'); return; }
+  const cost = tune.possess_cost + (e.worn === 'thea' ? 1 : 0);
+  if (c.possUsed >= tune.possess_per_turn) { say('이번 턴에는 더 갈아입을 수 없다'); return; }
+  if (c.ap < cost) { say(`빙의에 AP ${cost} 필요`); return; }
+  c.ap -= cost; c.possUsed++; c.worn = slot;
+  c.hand = c.hand.filter(id => !CARDS[id].eth);
+  const s = state.slots[slot], so = SOULS[s];
+  c.hand.push(so.sig);
+  c.bark = { s, line: so.barks[c.turn % so.barks.length], t: 0 };
+  splat(330, 300, 8, so.color); sfx.soul();
+  float(`빙의: ${so.name}`, 330, 150, so.color, 28);
+}
+function endTurn() {
+  const c = C(), e = c.e; if (c.over || c.queue.length) return;
+  c.thread = false;
+  for (const id of c.hand) if (!CARDS[id].eth) c.disc.push(id);
+  c.hand = [];
+  if (wornSoul() === 'noel') {
+    const opts = c.disc.map((d, j) => j);
+    if (opts.length) { const j = pick(opts); const eaten = c.disc.splice(j, 1)[0]; c.gone.push(eaten); c.str += tune.noel_eat_str; float(`노엘이 ${CARDS[eaten].name}을(를) 먹었다`, 330, 160, '#8fb34c', 20); }
+  }
+  c.wornAtEnd = wornSoul();
+  if (e.kind === 'boss' && !e.delayed) e.mirrorQ.push(c.played.slice());
+  const q = c.queue; c.qt = 0.35;
+  const skip = e.groggy === 2;
+  if (e.groggy > 0) e.groggy--;
+  q.push({ fn: () => { e.block = 0; } });
+  if (e.kind === 'elite') {
+    const total = e.lastCards + c.cards;
+    q.push({ fn: () => {
+      if (total >= tune.elite_bell_limit) { float('참회의 종', 900, 150, '#ff4030', 50); sfx.toll(); state.hp = 0; splat(330, 280, 20); say(`카드 ${total}장: 종이 ${tune.elite_bell_limit}번 울렸다`); }
+      else { float(`종 ${total} / ${tune.elite_bell_limit}`, 900, 160, '#dcae48', 26); }
+      e.lastCards = c.cards; c.cards = 0;
+      checkEnd();
+    } });
+  }
+  if (skip) q.push({ fn: () => { float('비틀거림: 행동 없음', 900, 200, '#ffcf6a', 26); } });
+  else if (e.delayed) q.push({ fn: () => { float('태엽에 묶여 멈췄다', 900, 200, '#dcae48', 24); } });
+  else if (e.cancelled) q.push({ fn: () => { float('행동이 끊어졌다', 900, 200, '#b08ee0', 24); } });
+  else queueIntent(e);
+  q.push({ fn: () => {
+    if (e.kind === 'boss' && e.worn === 'noel' && c.disc.length) { const j = Math.floor(rng() * c.disc.length); const eaten = c.disc.splice(j, 1)[0]; c.gone.push(eaten); e.str += 1; float(`거울 포식: ${CARDS[eaten].name}`, 900, 180, '#8fb34c', 22); }
+    if (!e.delayed && !e.cancelled && !skip) e.idx++;
+    if (!c.over) startPlayerTurn();
+  } });
+}
+function queueIntent(e) {
+  const c = C(), q = c.queue, it = e.intent;
+  if (e.kind === 'boss') {
+    const list = mirrorList(e);
+    if (!it.mirror.length) q.push({ fn: () => { float('심판', 900, 170, '#ff6a4a', 30); bossHit(tune.boss_judgement + e.str); } });
+    list.forEach(id => q.push({ fn: () => mirrorCard(e, id) }));
+    return;
+  }
+  if (it.block) q.push({ fn: () => { e.block += it.block; float(`+${it.block} 막기`, 900, 220, '#9cc0ff', 24); sfx.block(); } });
+  if (it.str) q.push({ fn: () => { e.str += it.str; float(`힘 +${it.str}`, 900, 190, '#ffcf6a', 24); } });
+  if (it.bell) {
+    const n = c.cards;
+    q.push({ fn: () => { sfx.bell(); float(`종 ${n}번`, 900, 170, '#dcae48', 30); if (n) hitPlayer(n * tune.apprentice_bell); checkEnd(); } });
+  }
+  if (it.dmg) for (let h = 0; h < (it.hits || 1); h++) q.push({ fn: () => { if (c.over) return; e.hurt = 0.1; hitPlayer(Math.max(0, it.dmg + e.str - e.soften)); checkEnd(); } });
+}
+function mirrorCard(e, id) {
+  const c = C(); if (c.over) return;
+  const cd = CARDS[id];
+  float(`거울: ${cd.name}`, 900, 140, '#e6eef2', 22);
+  if (cd.special && !cd.dmg) { float('거울에 비치지 않음', 900, 175, '#8a99a8', 18); return; }
+  if (cd.dmg) for (let h = 0; h < (cd.hits || 1) && !c.over; h++) bossHit(v(cd.dmg) + e.str + (e.phase === 2 ? tune.boss_shard : 0));
+  if (cd.block) { e.block += v(cd.block); float(`+${v(cd.block)} 막기`, 900, 220, '#9cc0ff', 22); }
+  if (cd.hp) { e.hp = Math.max(0, e.hp - v(cd.hp)); float(`자해 -${v(cd.hp)}`, 900, 250, '#ff8a6a', 24); splat(900, 260, 5); gaugeUp(2); }
+  if (cd.str) { e.str += v(cd.str); float(`힘 +${v(cd.str)}`, 900, 190, '#ffcf6a', 22); }
+  checkEnd();
+}
+function bossHit(d) {
+  const c = C(), e = c.e;
+  const rest = hitPlayer(Math.max(0, d - e.soften));
+  if (rest === 0) gaugeUp(1);
+  if (e.worn === 'marta' && state.hp > 0 && state.hp <= Math.floor(state.max * tune.marta_line)) { state.hp = 0; float('거울 처형', 330, 150, '#ff4030', 44); sfx.kill(); }
+  checkEnd();
+}
+function checkEnd() {
+  const c = C(), e = c.e; if (c.over) return;
+  if (state.hp <= 0) {
+    c.over = true; c.queue = [{ fn: () => {} }, { fn: () => endRun() }]; c.qt = 0.6; return;
+  }
+  if (e.hp <= 0) {
+    c.over = true; sfx.kill(); splat(900, 260, 18);
+    c.queue = [{ fn: () => {} }, { fn: () => winCombat() }]; c.qt = 0.6;
+  }
+}
+function winCombat() {
+  const e = C().e;
+  const ash = e.kind === 'boss' ? tune.ash_boss : e.kind === 'elite' ? tune.ash_elite : tune.ash_fight;
+  state.ashRun += ash; save.ash += ash; state.score = state.row + 1;
+  save.best = Math.max(save.best, state.score);
+  if (state.weekly) save.weekBest[WEEK] = Math.max(save.weekBest[WEEK] || 0, state.score);
+  writeSave();
+  if (e.kind === 'boss') {
+    save.wins++; writeSave();
+    state.gained = `거울의 대주교를 쓰러뜨렸다 · 재 ${state.ashRun}`;
+    tellStory(endingLines(), () => { scene = 'results'; });
+    return;
+  }
+  const opts = [];
+  const pool = REWARD_POOL.slice();
+  while (opts.length < 3) { const id = pick(pool); if (!opts.includes(id)) opts.push(id); }
+  state.reward = { opts, ash };
+  scene = 'reward';
+}
+function endRun() {
+  state.gained = `${state.row + 1}층에서 갈렸다 · 재 ${state.ashRun}`;
+  state.score = Math.max(0, state.row);
+  writeSave();
+  tellStory(deathLines(), () => { scene = 'over'; });
+}
+
+// ---- Card drawing -------------------------------------------------------------------------
+const CW = 128, CH = 176;
+function drawCard(id, x, y, s = 1, rot = 0, dim = '') {
+  const cd = CARDS[id];
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s);
+  const sc = cd.soul ? SOULS[cd.soul].color : null;
+  if (sc && !dim) glow(sc, 14);
+  P([-CW / 2, -CH / 2 + 6, -CW / 2 + 6, -CH / 2, CW / 2 - 6, -CH / 2, CW / 2, -CH / 2 + 6, CW / 2, CH / 2 - 6, CW / 2 - 6, CH / 2, -CW / 2 + 6, CH / 2, -CW / 2, CH / 2 - 6], '#211b18', sc || '#7a6a50', 2.5);
+  noGlow();
+  ctx.fillStyle = TYPE_COLOR[cd.type]; ctx.fillRect(-CW / 2 + 6, -CH / 2 + 30, CW - 12, 50);
+  // drawn type icon in the art box
+  ctx.save(); ctx.translate(0, -CH / 2 + 55); ctx.globalAlpha = 0.9;
+  if (cd.type === 'atk') { P([-3, 16, -3, -16, 0, -21, 3, -16, 3, 16], BONE, INK, 1.2); L([-10, 13, 10, 13], BONE, 3); }
+  else if (cd.type === 'def') P([-12, -14, 12, -14, 10, 4, 0, 16, -10, 4], BONE, INK, 1.2);
+  else { P([0, -16, 5, -4, 17, 0, 5, 4, 0, 16, -5, 4, -17, 0, -5, -4], BONE, INK, 1.2); }
+  if (cd.hp) { P([22, -8, 28, 4, 22, 10, 16, 4], BLOOD, INK, 1); }
+  ctx.restore();
+  // cost
+  P([-CW / 2 - 4, -CH / 2 + 10, -CW / 2 + 10, -CH / 2 - 4, -CW / 2 + 24, -CH / 2 + 10, -CW / 2 + 10, -CH / 2 + 24], '#0d0b0c', GOLD, 2);
+  text(`${cd.cost}`, -CW / 2 + 10, -CH / 2 + 11, 17, '#ffe2a0', 'center', 'bold');
+  text(cd.name, 6, -CH / 2 + 17, 15, '#f0e6d0', 'center', 'bold');
+  const tag = cd.soul ? `${SOULS[cd.soul].name}${cd.eth ? ' · 빙의 기술' : ''}` : TYPE_NAME[cd.type];
+  text(tag, 0, -CH / 2 + 92, 12, sc || '#b5a88e');
+  para(cd.text(cd), 0, -CH / 2 + 112, CW - 16, 13, '#e8dfcc', 1.3, 'center');
+  if (dim) { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(-CW / 2, -CH / 2, CW, CH); }
+  ctx.restore();
+}
+function handLayout(n) {
+  const sp = Math.min(138, 720 / Math.max(1, n));
+  return Array.from({ length: n }, (_, i) => ({ x: 640 + (i - (n - 1) / 2) * sp, y: 620 + Math.abs(i - (n - 1) / 2) * 5, rot: (i - (n - 1) / 2) * 0.045 }));
+}
+function cardAt(p) {
+  const c = C(), lay = handLayout(c.hand.length);
+  for (let i = lay.length - 1; i >= 0; i--) { const l = lay[i]; if (Math.abs(p.x - l.x) < CW / 2 && p.y > l.y - CH / 2 - 20 && p.y < l.y + CH / 2) return i; }
+  return -1;
+}
+
+// ---- Scenes -----------------------------------------------------------------------------
+const SAINT_X = 330, ENEMY_X = 900, FLOOR_Y = 432;
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() {
+      drawCathedral(state.t, '#120a0e');
+      const forms = [null].concat(SOUL_IDS);
+      forms.forEach((s, i) => { const x = 95 + i * 182; drawSaint(x, 300, 0.95, s, state.t); text(s ? `빙의: ${SOULS[s].name}` : '성녀 세라', x, 330, 16, '#efe4cc'); });
+      const en = ['corpse', 'apprentice', 'elite', 'boss'];
+      en.forEach((k, i) => { const x = 190 + i * 300; drawEnemy(k, x, 665, k === 'boss' ? 0.75 : 0.85, state.t, 0, { phase: 1, worn: null }); text(ENEMIES[k].name, x, 690, 16, '#efe4cc'); });
+    },
+  },
+  title: {
+    update() {
+      const b = clickedBtn();
+      if (pressed('Enter') || pressed('Space') || b === 'start') {
+        reset();
+        if (save.runs === 0) tellStory(OPENING, () => { scene = 'prep'; });
+        else tellStory(RETURNING, () => { scene = 'prep'; });
+      }
+    },
+    draw() {
+      drawCathedral(state.t, '#1c0a0c'); state.t += 1 / 60;
+      drawSaint(640, 430, 1.25, null, state.t);
+      ctx.save(); ctx.globalAlpha = 0.5; drawSaint(520, 430, 1.0, 'marta', state.t, 0.6); drawSaint(760, 430, 1.0, 'or', state.t, 0.6); ctx.restore();
+      ctx.lineWidth = 8; ctx.strokeStyle = INK; ctx.font = `bold 72px ${FONT}`; ctx.textAlign = 'center'; ctx.strokeText(TITLE, 640, 92);
+      text(TITLE, 640, 92, 72, '#efe4cc', 'center', 'bold');
+      text('죽은 자의 영혼을 입고, 신을 먹은 탑을 오른다', 640, 150, 22, '#c9a86a');
+      ctx.fillStyle = 'rgba(8,6,8,.82)'; ctx.fillRect(250, 470, 780, 150);
+      CONTROLS.forEach((c, i) => text(c, 640, 500 + i * 34, 17, '#d8cdb6'));
+      button('start', 540, 636, 200, 48, 'Enter: 시작', true, 22);
+      text(`재 ${save.ash} · 영혼 ${save.owned.length}/6 · 최고 ${save.best}층 · 승리 ${save.wins}`, 640, 700, 15, '#9a8e78');
+    },
+  },
+  story: {
+    update(dt) {
+      const st = state.story; st.t += dt;
+      if (pressed('Enter') || pressed('Space') || evs.some(e => e.kind === 'down')) {
+        st.i++; st.t = 0; sfx.card();
+        if (st.i >= st.lines.length) { const d = st.done; state.story = null; d(); }
+      }
+    },
+    draw() {
+      const st = state.story; if (!st) return;
+      drawCathedral(state.t, '#160a0e'); state.t += 1 / 60;
+      const [who, raw] = st.lines[Math.min(st.i, st.lines.length - 1)];
+      const line = typeof raw === 'function' ? raw() : raw;
+      if (who !== 'narr') { drawPortrait(who, 250, 300, 260, 340, state.t); }
+      else drawSaint(640, 400, 1.1, null, state.t, 0.35);
+      ctx.fillStyle = 'rgba(6,4,6,.9)'; ctx.fillRect(80, 500, 1120, 180);
+      ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.strokeRect(80.5, 500.5, 1119, 179); ctx.strokeStyle = 'rgba(195,154,78,.3)'; ctx.strokeRect(88.5, 508.5, 1103, 163);
+      const shown = line.slice(0, Math.floor(st.t * 45));
+      if (who !== 'narr') text(speakerName(who), 120, 532, 24, SOULS[who] ? SOULS[who].color : '#e8c890', 'left', 'bold');
+      para(shown, 120, who === 'narr' ? 545 : 575, 1040, 23, who === 'narr' ? '#c8bca4' : '#f0e6d0', 1.5);
+      text(`Enter · 클릭  (${st.i + 1}/${st.lines.length})`, 1180, 662, 14, '#9a8e78', 'right');
+    },
+  },
+  prep: {
+    update() {
+      const b = clickedBtn();
+      if (b && b.startsWith('soul:')) {
+        const id = b.slice(5); const at = state.slots.indexOf(id);
+        if (at >= 0) state.slots.splice(at, 1);
+        else if (state.slots.length < tune.soul_slots) state.slots.push(id);
+        else say(`편성은 최대 ${tune.soul_slots}명`);
+      }
+      if (b === 'summon') summon();
+      if (b === 'weekly') state.weekly = !state.weekly;
+      if ((b === 'go' || pressed('Enter')) ) { if (state.slots.length) startRun(); else say('영혼을 하나 이상 편성하라'); }
+      if (state.banner) { state.banner.t += 1 / 60; if (state.banner.t > 3) state.banner = null; }
+      if (state.msgT > 0) state.msgT -= 1 / 60;
+    },
+    draw() {
+      drawCathedral(state.t, '#120a10'); state.t += 1 / 60;
+      text('편성: 세라의 몸에 들일 영혼을 고른다', 640, 38, 28, '#efe4cc', 'center', 'bold');
+      text(`최대 ${tune.soul_slots}명. 영혼은 직접 싸우지 않는다. 세라가 그들을 입고 외형과 능력을 바꾼다.`, 640, 72, 16, '#b8a888');
+      SOUL_IDS.forEach((id, i) => {
+        const x = 34 + i * 204, y = 96, w = 192, h = 380, so = SOULS[id];
+        const own = save.owned.includes(id), slot = state.slots.indexOf(id);
+        ctx.fillStyle = slot >= 0 ? '#2a1414' : '#141012'; ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = slot >= 0 ? so.color : '#3a3230'; ctx.lineWidth = slot >= 0 ? 3 : 1.5; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        drawPortrait(id, x + w / 2, y + 92, 120, 150, state.t, own);
+        text(so.name, x + w / 2, y + 186, 20, own ? so.color : '#6a6058', 'center', 'bold');
+        text(so.title, x + w / 2, y + 210, 14, own ? '#c9bca2' : '#5a524a');
+        if (own) {
+          para(so.passive(), x + 12, y + 236, w - 24, 13, '#e0d6c0', 1.35);
+          text(`빙의 기술: ${CARDS[so.sig].name}`, x + 12, y + 316, 13, '#ffcf6a', 'left');
+          text(`덱 카드: ${CARDS[so.card].name}`, x + 12, y + 336, 13, '#ffcf6a', 'left');
+          text(slot >= 0 ? `편성 ${slot + 1}번 (${'ASD'[slot]})` : '클릭해 편성', x + w / 2, y + 362, 14, slot >= 0 ? so.color : '#9a8e78');
+          btns.push({ id: 'soul:' + id, x, y, w, h });
+        } else text('미강림', x + w / 2, y + 290, 22, '#5a524a');
+        if (id === PICKUP) text('이번 주 픽업', x + w / 2, y + 14, 13, '#ffcf6a', 'center', 'bold');
+      });
+      text(`재 ${save.ash}`, 60, 520, 26, '#ffcf6a', 'left', 'bold');
+      button('summon', 60, 545, 300, 52, `영혼 강림 (재 ${tune.summon_cost})`, save.ash >= tune.summon_cost, 20);
+      text(`이번 주 픽업: ${SOULS[PICKUP].name} (확률 ${Math.round(tune.pickup_rate * 100)}%) · 결제 없음, 런에서 얻은 재로만`, 60, 616, 14, '#b8a888', 'left');
+      button('weekly', 420, 545, 330, 52, state.weekly ? '이번 주 시련: 켜짐 (고정 맵)' : '이번 주 시련: 꺼짐', true, 18);
+      text(`이번 주 시련 최고: ${save.weekBest[WEEK] || 0}층`, 585, 616, 14, '#b8a888');
+      button('go', 900, 545, 320, 64, '탑에 오른다 (Enter)', state.slots.length > 0, 24);
+      text('편성 순서대로 A / S / D 키로 빙의한다', 1060, 630, 14, '#b8a888');
+      if (state.banner) {
+        const so = SOULS[state.banner.id];
+        ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fillRect(0, 250, W, 200);
+        drawPortrait(state.banner.id, 400, 350, 120, 160, state.t);
+        text(state.banner.dup ? `중복 강림: ${so.name}` : `강림: ${so.name}`, 720, 320, 40, so.color, 'center', 'bold');
+        text(state.banner.dup ? `재 ${Math.floor(tune.summon_cost / 2)} 반환` : so.title, 720, 375, 22, '#e0d6c0');
+      }
+      if (state.msgT > 0) text(state.msg, 640, 670, 18, '#ffb0a0');
+    },
+  },
+  map: {
+    update() {
+      const opts = mapOptions();
+      state.sel = Math.min(state.sel, opts.length - 1);
+      if (pressed('ArrowLeft')) state.sel = (state.sel + opts.length - 1) % opts.length;
+      if (pressed('ArrowRight')) state.sel = (state.sel + 1) % opts.length;
+      const b = clickedBtn();
+      if (b && b.startsWith('node:')) { const j = Number(b.slice(5)); state.sel = 0; return goNode(state.row + 1, j); }
+      if (pressed('Enter') || pressed('Space')) { const j = opts[state.sel]; state.sel = 0; goNode(state.row + 1, j); }
+    },
+    draw() {
+      drawCathedral(state.t, '#0e0c14'); state.t += 1 / 60;
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(300, 0, 680, H);
+      text('탑', 640, 30, 26, '#efe4cc', 'center', 'bold');
+      const rows = state.map, opts = mapOptions();
+      const pos = (r, n) => ({ x: 420 + n.x * 440, y: 660 - r * 95 });
+      rows.forEach((row, r) => row.forEach(n => n.links.forEach(j => { const a = pos(r, n), b = pos(r + 1, rows[r + 1][j]); L([a.x, a.y, b.x, b.y], 'rgba(160,130,90,.45)', 2); })));
+      rows.forEach((row, r) => row.forEach((n, i) => {
+        const p = pos(r, n);
+        const isOpt = r === state.row + 1 && opts.includes(i), sel = isOpt && opts[state.sel] === i, here = r === state.row && i === state.col;
+        const done = r < state.row || here;
+        mapIcon(n.kind, p.x, p.y, sel ? 1.25 : 1, done ? 0.35 : 1, sel);
+        if (isOpt) btns.push({ id: 'node:' + i, x: p.x - 30, y: p.y - 30, w: 60, h: 60 });
+        if (here) { drawSaint(p.x, p.y + 20, 0.22, null, state.t); }
+      }));
+      // legend and run info
+      const lg = [['fight', '전투'], ['elite', '엘리트'], ['rest', '휴식'], ['story', '이야기'], ['boss', '보스']];
+      lg.forEach(([k, n], i) => { mapIcon(k, 1040, 120 + i * 60, 0.7, 1, false); text(n, 1075, 120 + i * 60, 17, '#d8cdb6', 'left'); });
+      text(`HP ${state.hp}/${state.max}`, 40, 110, 24, '#ff8a7a', 'left', 'bold');
+      text(`덱 ${state.deck.length}장 · 재 +${state.ashRun}`, 40, 145, 17, '#d8cdb6', 'left');
+      state.slots.forEach((s, i) => { drawPortrait(s, 80 + i * 74, 240, 60, 80, state.t); text('ASD'[i], 80 + i * 74, 296, 14, SOULS[s].color); });
+      text('← → 고르고 Enter, 또는 클릭', 640, 700, 16, '#b8a888');
+    },
+  },
+  play: {
+    update(dt) {
+      const c = C(), e = c.e; c.t += dt; state.t += dt; updFx(dt);
+      if (e.hurt > 0) e.hurt -= dt;
+      if (state.msgT > 0) state.msgT -= dt;
+      if (c.bark) { c.bark.t += dt; if (c.bark.t > 2.5) c.bark = null; }
+      c.flying.forEach(f => f.t += dt); c.flying = c.flying.filter(f => f.t < 0.3);
+      if (c.queue.length) {
+        c.qt -= dt;
+        if (c.qt <= 0) { const f = c.queue.shift(); c.qt = tune.enemy_step; f.fn(); }
+        return;
+      }
+      for (let k = 0; k < 5; k++) if (pressed('Digit' + (k + 1))) playCard(k);
+      if (pressed('KeyA')) possess(0); if (pressed('KeyS')) possess(1); if (pressed('KeyD')) possess(2);
+      if (pressed('KeyE')) endTurn();
+      for (const ev of evs) {
+        if (ev.kind === 'down') {
+          const b = btnAt(ev);
+          if (b === 'end') { endTurn(); continue; }
+          if (b && b.startsWith('slot:')) { possess(Number(b.slice(5))); continue; }
+          const i = cardAt(ev); if (i >= 0) c.drag = { i, sx: ev.x, sy: ev.y };
+        } else if (ev.kind === 'up' && c.drag) {
+          const moved = Math.hypot(ev.x - c.drag.sx, ev.y - c.drag.sy);
+          const i = c.drag.i; c.drag = null;
+          if (ev.y < 470 || moved < 6) playCard(i);
+        }
+      }
+    },
+    draw() {
+      const c = C(), e = c.e, t = state.t;
+      drawCathedral(t, e.kind === 'boss' ? '#1a0a12' : '#1a0d10');
+      // enemy
+      const hurt = Math.max(0, e.hurt);
+      if (e.hp > 0 || c.queue.length) { ctx.save(); if (e.hp <= 0) ctx.globalAlpha = 0.3; drawEnemy(e.kind, ENEMY_X, FLOOR_Y, e.kind === 'boss' ? 1.05 : 1, t, hurt, e); ctx.restore(); }
+      if (e.groggy > 0) text('그로기', ENEMY_X, 110, 26, '#ffcf6a', 'center', 'bold');
+      // saint
+      drawSaint(SAINT_X, FLOOR_Y, 1, wornSoul(), t);
+      // bars
+      hpBar(SAINT_X - 100, 452, 200, state.hp, state.max, c.block, '#b0261f');
+      hpBar(ENEMY_X - 110, 452, 220, e.hp, e.max, e.block, '#7a1a2a');
+      text(e.name, ENEMY_X, 490, 18, '#efe4cc', 'center', 'bold');
+      if (wornSoul() === 'marta') { const lx = ENEMY_X - 110 + 220 * Math.min(1, lineOf(e) / e.max); glow('#ff4030', 8); L([lx, 444, lx, 476], '#ff4030', 3); noGlow(); text('처형선', lx, 438, 13, '#ff6a50'); }
+      if (c.str) text(`힘 ${c.str}`, SAINT_X - 100, 490, 16, '#ffcf6a', 'left');
+      if (e.str) text(`힘 ${e.str}`, ENEMY_X + 110, 490, 16, '#ffcf6a', 'right');
+      if (wornSoul() === 'bar' || c.grudge > 0) text(`원한 ${Math.round(c.grudge)}`, SAINT_X + 100, 490, 16, '#c08a52', 'right');
+      // intent
+      drawIntent(c, e, t);
+      // rule panel
+      ctx.fillStyle = 'rgba(6,4,6,.82)'; ctx.fillRect(990, 48, 280, 150); ctx.strokeStyle = '#5a4630'; ctx.lineWidth = 1.5; ctx.strokeRect(990.5, 48.5, 279, 149);
+      para(ENEMIES[e.kind].rule(), 1002, 66, 256, 14, '#e0d6c0', 1.35);
+      if (e.kind === 'elite') bellRow(c, e);
+      if (e.kind === 'boss') bossPanel(c, e, t);
+      // top bar
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, 980, 36);
+      text(`탑 ${state.row + 1}층 · ${c.turn}턴 · 덱 ${state.deck.length}장 · 재 +${state.ashRun}`, 16, 18, 16, '#d8cdb6', 'left');
+      // soul medallions
+      state.slots.forEach((s, i) => {
+        const x = 70, y = 130 + i * 100, so = SOULS[s], on = c.worn === i;
+        const calls = !on && s === 'marta' && e.hp > 0 && e.hp <= lineOf(e); // the execute line is crossed: Marta calls
+        if (on || calls) { glow(so.color, calls ? 20 + Math.sin(t * 8) * 14 : 24); }
+        drawPortrait(s, x, y, 66, 84, t, true); noGlow();
+        if (calls) outlined('처형선 아래!', x + 70, y - 16, 15, '#ff7a60');
+        if (on) { ctx.save(); archFrame(x, y, 66, 84); ctx.strokeStyle = so.color; ctx.lineWidth = 4; ctx.stroke(); ctx.restore(); }
+        const cost = tune.possess_cost + (e.worn === 'thea' ? 1 : 0);
+        text(`${'ASD'[i]} · ${on ? '빙의 중' : `AP ${cost}`}`, x + 44, y + 30, 13, on ? so.color : '#c9bca2', 'left');
+        btns.push({ id: 'slot:' + i, x: x - 33, y: y - 46, w: 66, h: 88 });
+        if (Math.abs(mouse.x - x) < 33 && Math.abs(mouse.y - y) < 44) tip(`${so.name}: ${so.title}`, `${so.passive()}\n빙의 기술: ${CARDS[so.sig].name} (${CARDS[so.sig].text(CARDS[so.sig])})`, x + 46, y - 40);
+      });
+      if (c.bark) { const so = SOULS[c.bark.s]; ctx.globalAlpha = Math.min(1, 2.5 - c.bark.t); outlined(`${so.name}: “${c.bark.line}”`, SAINT_X, 92, 20, '#f4ead4'); ctx.globalAlpha = 1; }
+      // AP candles
+      for (let i = 0; i < Math.max(c.ap, tune.ap_per_turn); i++) {
+        const x = 40 + i * 26, y = 470, lit = i < c.ap;
+        P([x - 6, y + 30, x - 6, y, x + 6, y, x + 6, y + 30], lit ? '#e8dcc0' : '#3a3430', INK, 1.5);
+        if (lit) { glow('#ffb347', 14); P([x, y - 18 - Math.sin(t * 8 + i) * 2, x - 5, y - 3, x + 5, y - 3], '#ffcf6a', null); noGlow(); }
+      }
+      text(`AP ${c.ap}`, 40, 522, 18, '#ffcf6a', 'left', 'bold');
+      button('end', 1100, 460, 160, 48, '턴 종료 (E)', !c.queue.length && !c.over, 19);
+      text(`뽑을 카드 ${c.draw.length}`, 20, 700, 15, '#b8a888', 'left');
+      text(`버린 카드 ${c.disc.length}${c.gone.length ? ` · 먹힌 카드 ${c.gone.length}` : ''}`, 1260, 700, 15, '#b8a888', 'right');
+      // hand
+      const lay = handLayout(c.hand.length);
+      const hov = c.drag ? -1 : (c.queue.length ? -1 : cardAt(mouse));
+      c.hand.forEach((id, i) => {
+        if (c.drag && c.drag.i === i) return;
+        const l = lay[i], up = i === hov;
+        drawCard(id, l.x, up ? l.y - 60 : l.y, up ? 1.18 : 1, up ? 0 : l.rot, canPlay(id));
+        if (!up) text(`${i + 1}`, l.x + CW / 2 - 12, l.y - CH / 2 + 12, 14, '#d8cdb6');
+      });
+      if (hov >= 0 && canPlay(c.hand[hov])) { const l = lay[hov]; outlined(canPlay(c.hand[hov]), l.x, l.y - 196, 18, '#ff8a7a'); }
+      if (c.drag) {
+        const id = c.hand[c.drag.i];
+        if (id) {
+          const l = lay[c.drag.i];
+          ctx.setLineDash([10, 8]); L([l.x, l.y - 60, mouse.x, mouse.y], mouse.y < 470 ? '#ffcf6a' : '#6a6058', 4); ctx.setLineDash([]);
+          drawCard(id, mouse.x, mouse.y + 60, 0.9, 0, canPlay(id));
+        }
+      }
+      for (const f of c.flying) { const k = f.t / 0.3; ctx.globalAlpha = 1 - k; drawCard(f.id, 640 + (ENEMY_X - 640) * k, 560 - 300 * k, 0.8 - 0.4 * k, k * 2); ctx.globalAlpha = 1; }
+      if (c.thread) outlined('실이 묶여 있다: 다음 카드가 적 행동과 묶인다', 640, 370, 18, '#c8a8f0');
+      if (c.dupNext) outlined(`그림자: 다음 카드 +${c.dupNext}번`, 640, 370, 18, '#a8c8e8');
+      if (state.msgT > 0) outlined(state.msg, 640, 400, 20, '#ffe0c0');
+      drawFx();
+      vignetteHurt(c);
+    },
+  },
+  reward: {
+    update() {
+      const r = state.reward, b = clickedBtn();
+      let take = -1;
+      for (let k = 0; k < 3; k++) if (pressed('Digit' + (k + 1))) take = k;
+      if (b && b.startsWith('take:')) take = Number(b.slice(5));
+      if (take >= 0) { state.deck.push(r.opts[take]); sfx.card(); scene = 'map'; return; }
+      if (b === 'skip' || pressed('Escape') || pressed('KeyK')) scene = 'map';
+    },
+    draw() {
+      drawCathedral(state.t, '#140c0c'); state.t += 1 / 60;
+      const r = state.reward;
+      text('승리. 시체에서 기도 하나를 뜯어낸다', 640, 90, 30, '#efe4cc', 'center', 'bold');
+      text(`재 +${r.ash} · 고르지 않아도 된다: 얇은 덱이 더 날카롭다`, 640, 135, 18, '#c9a86a');
+      r.opts.forEach((id, i) => {
+        const x = 400 + i * 240, hov = Math.abs(mouse.x - x) < CW * 0.7 && Math.abs(mouse.y - 340) < CH * 0.7;
+        drawCard(id, x, 340, hov ? 1.5 : 1.35);
+        text(`${i + 1}`, x, 480, 18, '#d8cdb6');
+        btns.push({ id: 'take:' + i, x: x - CW * 0.7, y: 340 - CH * 0.7, w: CW * 1.4, h: CH * 1.4 });
+      });
+      button('skip', 540, 540, 200, 50, '넘기기 (Esc)', true, 20);
+      text(`HP ${state.hp}/${state.max} · 덱 ${state.deck.length}장`, 640, 640, 18, '#d8cdb6');
+    },
+  },
+  rest: {
+    update() {
+      const r = state.rest, b = clickedBtn();
+      if (r.mode === 'choose') {
+        if (b === 'heal' || pressed('Digit1')) { const h = Math.round(state.max * tune.rest_heal); state.hp = Math.min(state.max, state.hp + h); sfx.soul(); scene = 'map'; }
+        if (b === 'burn' || pressed('Digit2')) r.mode = 'burn';
+      } else {
+        if (b && b.startsWith('burn:')) { state.deck.splice(Number(b.slice(5)), 1); sfx.kill(); scene = 'map'; }
+        if (b === 'back' || pressed('Escape')) r.mode = 'choose';
+      }
+    },
+    draw() {
+      drawCathedral(state.t, '#0f0c08'); state.t += 1 / 60;
+      const r = state.rest;
+      if (r.mode === 'choose') {
+        text('꺼지지 않은 촛불', 640, 100, 32, '#efe4cc', 'center', 'bold');
+        drawSaint(640, 380, 1.1, null, state.t);
+        button('heal', 330, 470, 290, 60, `1 · 기도한다 (HP +${Math.round(state.max * tune.rest_heal)})`, true, 20);
+        button('burn', 660, 470, 290, 60, '2 · 카드를 태운다 (1장 제거)', state.deck.length > 5, 20);
+        text(`HP ${state.hp}/${state.max}`, 640, 580, 20, '#ff8a7a');
+      } else {
+        text('태울 카드를 고른다', 640, 50, 28, '#efe4cc', 'center', 'bold');
+        state.deck.forEach((id, i) => {
+          const col = i % 8, row = Math.floor(i / 8), x = 120 + col * 148, y = 190 + row * 200;
+          drawCard(id, x, y, 0.95);
+          btns.push({ id: 'burn:' + i, x: x - CW / 2, y: y - CH / 2, w: CW, h: CH });
+        });
+        button('back', 1080, 650, 170, 46, '돌아가기 (Esc)', true, 18);
+      }
+    },
+  },
+  over: {
+    update() { if (pressed('KeyR') || pressed('Enter') || clickedBtn() === 'again') { const s = state.slots; reset(); state.slots = s.filter(x => save.owned.includes(x)); scene = 'prep'; } },
+    draw() {
+      drawCathedral(state.t, '#1a0606'); state.t += 1 / 60;
+      text('갈렸다', 640, 200, 64, '#ff5040', 'center', 'bold');
+      text(state.gained, 640, 280, 26, '#efe4cc');
+      text(`보유한 재 ${save.ash} · 영혼 강림 ${tune.summon_cost}`, 640, 330, 20, '#ffcf6a');
+      text('편성을 바꾸거나 새 영혼을 불러 다시 오른다', 640, 370, 18, '#c9bca2');
+      button('again', 520, 430, 240, 54, 'Enter: 편성으로', true, 20);
+    },
+  },
+  results: {
+    update() { if (pressed('Enter') || clickedBtn() === 'again') { const s = state.slots; reset(); state.slots = s; scene = 'prep'; } },
+    draw() {
+      drawCathedral(state.t, '#1a1408'); state.t += 1 / 60;
+      drawSaint(640, 420, 1.2, state.slots[0], state.t);
+      text('탑이 멈췄다', 640, 120, 56, '#efe4cc', 'center', 'bold');
+      text(state.gained, 640, 180, 24, '#ffcf6a');
+      text(`승리 ${save.wins}회 · 보유한 재 ${save.ash}`, 640, 500, 20, '#d8cdb6');
+      button('again', 520, 560, 240, 54, 'Enter: 다시 오른다', true, 20);
+    },
+  },
+};
+
+function mapIcon(kind, x, y, s, a, sel) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.globalAlpha = a;
+  P([-26, 0, 0, -26, 26, 0, 0, 26], sel ? '#3a1612' : '#161214', sel ? '#ffcf6a' : GOLD, sel ? 3 : 2);
+  if (kind === 'fight') { L([-12, 12, 12, -12], BONE, 3); L([12, 12, -12, -12], BONE, 3); L([-14, 6, -6, 14], BONE, 3); L([14, 6, 6, 14], BONE, 3); }
+  else if (kind === 'elite') { P([-10, 10, -12, -4, -18, -14, -6, -6, 0, -14, 6, -6, 18, -14, 12, -4, 10, 10], '#c8b48a', INK, 1.2); E(-4, 0, 2, 2, INK, null); E(4, 0, 2, 2, INK, null); }
+  else if (kind === 'rest') { P([-4, 14, -4, -4, 4, -4, 4, 14], BONE, INK, 1); P([0, -16, -4, -6, 4, -6], '#ffcf6a', null); }
+  else if (kind === 'story') { P([-14, -10, 0, -6, 14, -10, 14, 10, 0, 14, -14, 10], BONE, INK, 1.2); L([0, -6, 0, 14], INK, 1.5); }
+  else if (kind === 'boss') { P([-12, 14, -14, -4, 0, -20, 14, -4, 12, 14], '#8a1a16', GOLD, 1.5); E(0, 2, 5, 7, '#dfe6ea', INK, 1); }
+  ctx.restore();
+}
+function hpBar(x, y, w, hp, max, block, c) {
+  ctx.fillStyle = '#0a0808'; ctx.fillRect(x, y, w, 22);
+  ctx.fillStyle = c; ctx.fillRect(x + 2, y + 2, (w - 4) * Math.max(0, hp) / max, 18);
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 21);
+  text(`${hp} / ${max}`, x + w / 2, y + 12, 15, '#fff2e0', 'center', 'bold');
+  if (block > 0) { P([x - 30, y - 4, x - 6, y - 4, x - 8, y + 16, x - 18, y + 26, x - 28, y + 16], '#2c4e8a', '#9cc0ff', 2); text(`${block}`, x - 18, y + 9, 15, '#fff', 'center', 'bold'); }
+}
+function drawIntent(c, e, t) {
+  const x = 760, y = 150;
+  let kind = 'none', label = '';
+  if (e.delayed) { kind = 'skill'; label = '멈춤'; }
+  else if (e.cancelled) { kind = 'none'; label = '무효'; }
+  else if (e.groggy === 2) { kind = 'none'; label = '비틀거림'; }
+  else if (e.kind === 'boss') kind = 'mirror';
+  else { const it = e.intent; kind = it.bell ? 'bell' : it.dmg ? 'atk' : it.block ? 'def' : 'skill'; }
+  if (e.kind === 'elite' && e.lastCards + c.cards >= tune.elite_bell_limit) kind = 'toll';
+  drawGlass(x, y, 38, kind, t);
+  const hits = (e.delayed || e.cancelled || e.groggy === 2) ? [] : intentHits(e);
+  const total = hits.reduce((a, b) => a + b, 0);
+  let line = label;
+  if (!label) {
+    const parts = [];
+    if (hits.length) parts.push(hits.length > 1 && new Set(hits).size === 1 ? `${hits[0]} × ${hits.length}` : hits.join(' + '));
+    const it = e.intent || {};
+    if (it.block) parts.push(`막기 ${it.block}`); if (it.str) parts.push(`힘 +${it.str}`);
+    if (e.kind === 'boss' && it.mirror) { const bl = it.mirror.filter(id => CARDS[id].block).reduce((a, id) => a + v(CARDS[id].block), 0); if (bl) parts.push(`막기 ${bl}`); const hp = it.mirror.filter(id => CARDS[id].hp).reduce((a, id) => a + v(CARDS[id].hp), 0); if (hp) parts.push(`자해 ${hp}`); }
+    line = parts.join(' · ') || '준비';
+  }
+  if (kind === 'toll') line = '참회의 종: 즉사';
+  text(line, x, y + 56, 20, '#fff2e0', 'center', 'bold');
+  if (total > 0 && !label) { const after = Math.max(0, total - c.block); text(`막기 뒤 ${after}`, x, y + 80, 15, after ? '#ff8a7a' : '#9cc0ff'); }
+  if (wornSoul() === 'thea' && e.kind !== 'boss') {
+    const p = ENEMIES[e.kind].pattern(), nx = p[(e.idx + 1) % p.length];
+    const desc = [nx.bell ? '종 울림' : '', nx.dmg ? `공격 ${nx.dmg}${nx.hits ? '×' + nx.hits : ''}` : '', nx.block ? `막기 ${nx.block}` : '', nx.str ? `힘 +${nx.str}` : ''].filter(Boolean).join(' · ');
+    text(`테아: 그다음은 ${desc}`, x, y - 52, 14, '#dcae48');
+  }
+}
+function bellRow(c, e) {
+  const total = e.lastCards + c.cards, lim = tune.elite_bell_limit;
+  text(`지난 턴 ${e.lastCards}장 + 이번 턴 ${c.cards}장`, 1130, 175, 14, total >= lim ? '#ff6a50' : '#dcae48');
+  for (let i = 0; i < lim; i++) {
+    const x = 1000 + i * (260 / lim) + 12, y = 215, on = i < total;
+    P([x - 9, y + 10, x - 7, y - 4, x - 3, y - 10, x + 3, y - 10, x + 7, y - 4, x + 9, y + 10], on ? (total >= lim ? '#ff4030' : '#c39a4e') : '#2a2420', INK, 1.5);
+  }
+}
+function bossPanel(c, e, t) {
+  ctx.fillStyle = 'rgba(6,4,6,.82)'; ctx.fillRect(990, 204, 280, 200); ctx.strokeStyle = '#5a4630'; ctx.strokeRect(990.5, 204.5, 279, 199);
+  text('그로기', 1002, 222, 14, '#ffcf6a', 'left');
+  for (let i = 0; i < tune.boss_groggy_max; i++) P([1062 + i * 22, 214, 1078 + i * 22, 214, 1074 + i * 22, 230, 1058 + i * 22, 230], i < e.gauge ? '#ffcf6a' : '#2a2420', INK, 1);
+  text('완전히 막은 타격 +1 · 그의 자해 +2 · 실 무효 +1', 1002, 244, 12, '#b8a888', 'left');
+  if (e.worn) { const so = SOULS[e.worn]; text(`거울에 비친 영혼: ${so.name}`, 1002, 268, 15, so.color, 'left', 'bold'); para(so.boss(), 1002, 288, 256, 13, '#e0d6c0', 1.3); }
+  else text('거울에 비친 영혼: 없음', 1002, 268, 15, '#8a99a8', 'left');
+  const nextSrc = e.phase === 1 ? c.played.slice().reverse() : (e.mirrorQ.length ? e.mirrorQ[e.mirrorQ.length - 1] : []);
+  text(e.phase === 1 ? '다음 턴 거울 (지금 내는 카드, 역순):' : '다음 턴 거울 (지난 턴 카드, 순서대로):', 1002, 334, 13, '#e6eef2', 'left');
+  para(nextSrc.length ? nextSrc.map(id => CARDS[id].name).join(' → ') : '(없음: 심판)', 1002, 354, 256, 13, '#c8d4dc', 1.3);
+  text(`다음 턴에 입을 영혼: ${wornSoul() ? SOULS[wornSoul()].name : '없음'}`, 1002, 392, 13, wornSoul() ? SOULS[wornSoul()].color : '#8a99a8', 'left');
+}
+function outlined(s, x, y, size, c) {
+  ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeText(s, x, y); text(s, x, y, size, c, 'center', 'bold');
+}
+function tip(title, body, x, y) {
+  const lines = wrap(body, 300, 14);
+  const h = 34 + lines.length * 19;
+  ctx.fillStyle = 'rgba(8,6,8,.95)'; ctx.fillRect(x, y, 320, h); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, 319, h - 1);
+  text(title, x + 10, y + 16, 15, '#ffcf6a', 'left', 'bold');
+  lines.forEach((l, i) => text(l, x + 10, y + 38 + i * 19, 14, '#e8dfcc', 'left'));
+}
+function vignetteHurt(c) {
+  if (state.hp <= state.max * 0.25) { const a = 0.25 + Math.sin(state.t * 4) * 0.1; const g = ctx.createRadialGradient(640, 360, 300, 640, 360, 760); g.addColorStop(0, 'rgba(120,0,0,0)'); g.addColorStop(1, `rgba(120,0,0,${a})`); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+}
+function summon() {
+  if (save.ash < tune.summon_cost) return;
+  save.ash -= tune.summon_cost;
+  const id = rng() < tune.pickup_rate ? PICKUP : pick(SOUL_IDS);
+  const dup = save.owned.includes(id);
+  if (dup) save.ash += Math.floor(tune.summon_cost / 2); else save.owned.push(id);
+  writeSave(); sfx.soul();
+  state.banner = { id, dup, t: 0 };
+}
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  evs = ptrs; ptrs = [];
+  scenes[scene].update(STEP); hit.clear(); evs = [];
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+function drawFrame() { btns = []; ctx.setTransform(BASE); scenes[scene].draw(); if (muted) text('음소거 (M)', 1260, 18, 13, '#9a8e78', 'right'); }
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') { state.map = genMap(); state.deck = STARTER.concat(state.slots.map(s => SOULS[s].card)); goNode(0, 0); }
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

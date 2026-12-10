@@ -1507,6 +1507,10 @@ function selfSheet(c, e, t, X, R, TW) {
   }
   return hov;
 }
+function outlined(s, x, y, size, c) {
+  ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeText(s, x, y); text(s, x, y, size, c, 'center', 'bold');
+}
 function tip(title, body, x, y) {
   const lines = wrap(body, 300, 14);
   const h = 34 + lines.length * 19;

@@ -32,7 +32,7 @@ const FONT = "'Noto Serif KR', 'Nanum Myeongjo', 'Batang', 'WenQuanYi Zen Hei', 
 const TITLE = '재의 성녀단';
 const CONTROLS = [
   '마우스: 카드를 끌어 위로 놓기 (클릭해도 낸다) · 영혼 초상화 클릭으로 빙의',
-  '1~5: 카드 내기 · A / S / D: 영혼 빙의 · E: 턴 종료',
+  '1~5: 카드 내기 · A / S / D: 영혼 빙의 · E: 턴 종료 · 적이나 성녀 클릭(Tab / C): 상세 정보',
   'Enter / Space: 대사 넘기기 · ← → + Enter: 길 고르기 · M: 음소거',
 ];
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
@@ -103,7 +103,7 @@ const pressed = code => hit.has(code);
 addEventListener('keydown', e => {
   startAudio();
   if (!e.repeat) { down.add(e.code); hit.add(e.code); }
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => down.delete(e.code));
 addEventListener('blur', () => down.clear());
@@ -249,13 +249,17 @@ const TYPE_COLOR = { atk: '#8e1f1a', def: '#2f4a6b', skill: '#86682a' };
 
 // ---- Data: enemies ------------------------------------------------------------------------
 const ENEMIES = {
-  corpse: { name: '순례 시체', hp: 'corpse_hp', rule: () => '규칙 없음. 다음 행동을 읽고 막아라.',
+  corpse: { name: '순례 시체', hp: 'corpse_hp', kind: '일반', passives: [['썩은 순례자', '특별한 규칙이 없다. 다음 행동을 읽고 막아라.']],
     pattern: () => [{ dmg: tune.corpse_hit }, { dmg: Math.ceil(tune.corpse_hit * 0.6), hits: 2 }, { block: 8, dmg: Math.ceil(tune.corpse_hit * 0.5) }] },
-  apprentice: { name: '종지기 견습', hp: 'apprentice_hp', rule: () => `규칙: 종 울림은 이번 턴 당신이 낸 카드 수 × ${tune.apprentice_bell}의 피해.`,
+  apprentice: { name: '종지기 견습', hp: 'apprentice_hp', kind: '일반', passives: [['종 울림', () => `종 울림 행동은 이번 턴 당신이 낸 카드 수 × ${tune.apprentice_bell}의 피해. 적게 낼수록 약해진다.`]],
     pattern: () => [{ bell: true }, { dmg: tune.apprentice_hit }, { block: 6, bell: true }] },
-  elite: { name: '참회의 종지기', hp: 'elite_hp', rule: () => `규칙: 지난 턴과 이번 턴에 낸 카드가 합쳐 ${tune.elite_bell_limit}장이 되면, 그의 턴에 참회의 종: 즉사.`,
+  elite: { name: '참회의 종지기', hp: 'elite_hp', kind: '엘리트', passives: [['참회의 종', () => `지난 턴과 이번 턴에 낸 카드가 합쳐 ${tune.elite_bell_limit}장이 되면, 그의 턴에 즉사. 빙의는 카드로 세지 않는다.`], ['쌓이는 참회', '세 번째 행동마다 막기와 힘을 얻는다.']],
     pattern: () => [{ dmg: tune.elite_hit }, { dmg: Math.ceil(tune.elite_hit * 0.55), hits: 2 }, { block: 12, str: 2 }, { dmg: tune.elite_hit + 4 }] },
-  boss: { name: '거울의 대주교', hp: 'boss_hp', rule: () => '규칙: 이번 턴 당신이 낸 카드를 다음 턴 역순으로 당신에게 쓴다. 당신이 입었던 영혼을 한 턴 늦게 따라 입는다. 그로기일 때만 피해가 온전히 들어간다.' },
+  boss: { name: '거울의 대주교', hp: 'boss_hp', kind: '보스', passives: [
+    ['거울', '이번 턴 당신이 낸 카드를 다음 턴 역순으로 당신에게 쓴다. 공격은 당신을 치고, 막기는 그의 막기, 피의 대가는 그의 자해가 된다.'],
+    ['영혼 비춤', '당신이 턴 끝에 입고 있던 영혼을 다음 턴 따라 입는다.'],
+    ['성유의 갑주', () => `그로기가 아니면 받는 피해의 ${Math.round(tune.boss_armor * 100)}%를 무시한다. 완전히 막은 타격 +1, 그의 자해 +2, 실 무효 +1로 그로기가 찬다.`],
+    ['금 간 거울', () => `HP 절반부터 두 턴 전 카드를 순서대로 반사하고, 반사 타격 +${tune.boss_shard}.`]] },
 };
 
 // ---- Story ------------------------------------------------------------------------------
@@ -666,7 +670,7 @@ function startCombat(kind, row) {
     hurt: 0, phase: 1, worn: null, mirrorQ: [], gauge: 0, groggy: 0, lastCards: 0 };
   state.c = { e, t: 0, hand: [], draw: shuffle(state.deck.slice()), disc: [], gone: [], ap: 0, block: 0, str: 0, worn: -1, possUsed: 0,
     cards: 0, played: [], twinUsed: false, dupNext: 0, penalty: 0, penaltyNext: 0, thread: false, grudge: 0, blockGrudge: false, lineBonus: 0,
-    queue: [], qt: 0, over: false, chain: 0, drag: null, wornAtEnd: null, orUsed: false, bark: null, flying: [], turn: 0 };
+    queue: [], qt: 0, over: false, chain: 0, drag: null, inspect: null, focus: ENEMY_X, zoom: 0, wornAtEnd: null, orUsed: false, bark: null, flying: [], turn: 0 };
   scene = 'play';
   startPlayerTurn();
 }
@@ -1138,11 +1142,21 @@ const scenes = {
       if (state.msgT > 0) state.msgT -= dt;
       if (c.bark) { c.bark.t += dt; if (c.bark.t > 2.5) c.bark = null; }
       c.flying.forEach(f => f.t += dt); c.flying = c.flying.filter(f => f.t < 0.3);
+      c.zoom += ((c.inspect ? 1 : 0) - c.zoom) * Math.min(1, dt * 12);
+      if (c.inspect) {
+        if (pressed('Escape') || pressed('Tab') || pressed('KeyC')) c.inspect = null;
+        for (const ev of evs) if (ev.kind === 'down' && !inPanel(ev)) c.inspect = null;
+        evs = []; c.drag = null;
+      } else {
+        if (pressed('Tab')) openInspect('enemy');
+        else if (pressed('KeyC')) openInspect('self');
+      }
       if (c.queue.length) {
         c.qt -= dt;
         if (c.qt <= 0) { const f = c.queue.shift(); c.qt = tune.enemy_step; f.fn(); }
         return;
       }
+      if (c.inspect) return;
       for (let k = 0; k < 5; k++) if (pressed('Digit' + (k + 1))) playCard(k);
       if (pressed('KeyA')) possess(0); if (pressed('KeyS')) possess(1); if (pressed('KeyD')) possess(2);
       if (pressed('KeyE')) endTurn();
@@ -1151,7 +1165,8 @@ const scenes = {
           const b = btnAt(ev);
           if (b === 'end') { endTurn(); continue; }
           if (b && b.startsWith('slot:')) { possess(Number(b.slice(5))); continue; }
-          const i = cardAt(ev); if (i >= 0) c.drag = { i, sx: ev.x, sy: ev.y };
+          const i = cardAt(ev); if (i >= 0) { c.drag = { i, sx: ev.x, sy: ev.y }; continue; }
+          const f = figureAt(ev); if (f) openInspect(f);
         } else if (ev.kind === 'up' && c.drag) {
           const moved = Math.hypot(ev.x - c.drag.sx, ev.y - c.drag.sy);
           const i = c.drag.i; c.drag = null;
@@ -1161,6 +1176,8 @@ const scenes = {
     },
     draw() {
       const c = C(), e = c.e, t = state.t;
+      const k = c.zoom * c.zoom * (3 - 2 * c.zoom), S = 1 + 0.5 * k; // zoom toward the inspected figure
+      ctx.save(); ctx.translate(c.focus + (300 - c.focus) * k, 330 + 40 * k); ctx.scale(S, S); ctx.translate(-c.focus, -330);
       drawCathedral(t, e.kind === 'boss' ? '#1a0a12' : '#1a0d10');
       // enemy
       const hurt = Math.max(0, e.hurt);
@@ -1168,6 +1185,9 @@ const scenes = {
       if (e.groggy > 0) text('그로기', ENEMY_X, 110, 26, '#ffcf6a', 'center', 'bold');
       // saint
       drawSaint(SAINT_X, FLOOR_Y, 1, wornSoul(), t);
+      ctx.restore();
+      if (c.inspect || k > 0.02) { drawInspect(c, e, t, k); return; }
+      if (!c.queue.length && figureAt(mouse)) outlined('클릭: 상세 정보', mouse.x, mouse.y - 24, 15, '#f4ead4');
       // bars
       hpBar(SAINT_X - 100, 452, 200, state.hp, state.max, c.block, '#b0261f');
       hpBar(ENEMY_X - 110, 452, 220, e.hp, e.max, e.block, '#7a1a2a');
@@ -1178,14 +1198,11 @@ const scenes = {
       if (wornSoul() === 'bar' || c.grudge > 0) text(`원한 ${Math.round(c.grudge)}`, SAINT_X + 100, 490, 16, '#c08a52', 'right');
       // intent
       drawIntent(c, e, t);
-      // rule panel
-      ctx.fillStyle = 'rgba(6,4,6,.82)'; ctx.fillRect(990, 48, 280, 150); ctx.strokeStyle = '#5a4630'; ctx.lineWidth = 1.5; ctx.strokeRect(990.5, 48.5, 279, 149);
-      para(ENEMIES[e.kind].rule(), 1002, 66, 256, 14, '#e0d6c0', 1.35);
       if (e.kind === 'elite') bellRow(c, e);
-      if (e.kind === 'boss') bossPanel(c, e, t);
+      if (e.kind === 'boss') bossStatus(c, e);
       // top bar
       ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, 980, 36);
-      text(`탑 ${state.row + 1}층 · ${c.turn}턴 · 덱 ${state.deck.length}장 · 재 +${state.ashRun}`, 16, 18, 16, '#d8cdb6', 'left');
+      text(`탑 ${state.row + 1}층 · ${c.turn}턴 · 덱 ${state.deck.length}장 · 재 +${state.ashRun} · 적이나 성녀를 클릭하면 상세 정보 (Tab / C)`, 16, 18, 16, '#d8cdb6', 'left');
       // soul medallions
       state.slots.forEach((s, i) => {
         const x = 70, y = 130 + i * 100, so = SOULS[s], on = c.worn === i;
@@ -1363,28 +1380,132 @@ function drawIntent(c, e, t) {
   }
 }
 function bellRow(c, e) {
-  const total = e.lastCards + c.cards, lim = tune.elite_bell_limit;
-  text(`지난 턴 ${e.lastCards}장 + 이번 턴 ${c.cards}장`, 1130, 175, 14, total >= lim ? '#ff6a50' : '#dcae48');
+  const total = e.lastCards + c.cards, lim = tune.elite_bell_limit, w = 22;
   for (let i = 0; i < lim; i++) {
-    const x = 1000 + i * (260 / lim) + 12, y = 215, on = i < total;
-    P([x - 9, y + 10, x - 7, y - 4, x - 3, y - 10, x + 3, y - 10, x + 7, y - 4, x + 9, y + 10], on ? (total >= lim ? '#ff4030' : '#c39a4e') : '#2a2420', INK, 1.5);
+    const x = ENEMY_X - (lim - 1) * w / 2 + i * w, y = 514, on = i < total;
+    P([x - 8, y + 9, x - 6, y - 4, x - 3, y - 9, x + 3, y - 9, x + 6, y - 4, x + 8, y + 9], on ? (total >= lim ? '#ff4030' : '#c39a4e') : '#2a2420', INK, 1.5);
   }
 }
-function bossPanel(c, e, t) {
-  ctx.fillStyle = 'rgba(6,4,6,.82)'; ctx.fillRect(990, 204, 280, 200); ctx.strokeStyle = '#5a4630'; ctx.strokeRect(990.5, 204.5, 279, 199);
-  text('그로기', 1002, 222, 14, '#ffcf6a', 'left');
-  for (let i = 0; i < tune.boss_groggy_max; i++) P([1062 + i * 22, 214, 1078 + i * 22, 214, 1074 + i * 22, 230, 1058 + i * 22, 230], i < e.gauge ? '#ffcf6a' : '#2a2420', INK, 1);
-  text('완전히 막은 타격 +1 · 그의 자해 +2 · 실 무효 +1', 1002, 244, 12, '#b8a888', 'left');
-  if (e.worn) { const so = SOULS[e.worn]; text(`거울에 비친 영혼: ${so.name}`, 1002, 268, 15, so.color, 'left', 'bold'); para(so.boss(), 1002, 288, 256, 13, '#e0d6c0', 1.3); }
-  else text('거울에 비친 영혼: 없음', 1002, 268, 15, '#8a99a8', 'left');
-  const nextSrc = e.phase === 1 ? c.played.slice().reverse() : (e.mirrorQ.length ? e.mirrorQ[e.mirrorQ.length - 1] : []);
-  text(e.phase === 1 ? '다음 턴 거울 (지금 내는 카드, 역순):' : '다음 턴 거울 (지난 턴 카드, 순서대로):', 1002, 334, 13, '#e6eef2', 'left');
-  para(nextSrc.length ? nextSrc.map(id => CARDS[id].name).join(' → ') : '(없음: 심판)', 1002, 354, 256, 13, '#c8d4dc', 1.3);
-  text(`다음 턴에 입을 영혼: ${wornSoul() ? SOULS[wornSoul()].name : '없음'}`, 1002, 392, 13, wornSoul() ? SOULS[wornSoul()].color : '#8a99a8', 'left');
+function bossStatus(c, e) {
+  for (let i = 0; i < tune.boss_groggy_max; i++) { const x = ENEMY_X - 100 + i * 20; P([x, 506, x + 14, 506, x + 11, 520, x - 3, 520], i < e.gauge ? '#ffcf6a' : '#2a2420', INK, 1); }
+  if (e.worn) text(`거울: ${SOULS[e.worn].name}`, ENEMY_X + 110, 513, 15, SOULS[e.worn].color, 'right', 'bold');
 }
-function outlined(s, x, y, size, c) {
-  ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeText(s, x, y); text(s, x, y, size, c, 'center', 'bold');
+// ---- Inspect: click a figure to zoom in and read everything about it ----------------------
+const PANEL = { x: 640, y: 44, w: 616, h: 640 };
+const inPanel = p => p.x >= PANEL.x && p.x <= PANEL.x + PANEL.w && p.y >= PANEL.y && p.y <= PANEL.y + PANEL.h;
+function figureAt(p) {
+  const e = C().e;
+  if (e.hp > 0 && Math.abs(p.x - ENEMY_X) < 120 && p.y > (e.kind === 'boss' ? 90 : 150) && p.y < FLOOR_Y + 8) return 'enemy';
+  if (Math.abs(p.x - SAINT_X) < 70 && p.y > 170 && p.y < FLOOR_Y + 8) return 'self';
+  return null;
+}
+function openInspect(who) { const c = C(); c.inspect = who; c.focus = who === 'enemy' ? ENEMY_X : SAINT_X; c.drag = null; }
+const tx = x => typeof x === 'function' ? x() : x;
+function moveText(it) {
+  return [it.bell ? `종 울림 (카드 수 × ${tune.apprentice_bell})` : '', it.dmg ? `공격 ${it.dmg}${it.hits ? ' × ' + it.hits : ''}` : '', it.block ? `막기 ${it.block}` : '', it.str ? `힘 +${it.str}` : ''].filter(Boolean).join(' · ');
+}
+function heading(s, x, y) { text(s, x, y, 18, '#ffcf6a', 'left', 'bold'); L([x, y + 14, PANEL.x + PANEL.w - 24, y + 14], 'rgba(195,154,78,.4)', 1); }
+function chip(id, x, y, w, note, dim) { // one card as a readable row; hover shows the whole card
+  const cd = CARDS[id];
+  ctx.globalAlpha = dim ? 0.45 : 1;
+  ctx.fillStyle = '#1e1816'; ctx.fillRect(x, y, w, 32);
+  ctx.fillStyle = TYPE_COLOR[cd.type]; ctx.fillRect(x, y, 6, 32);
+  ctx.strokeStyle = cd.soul ? SOULS[cd.soul].color : '#5a4a38'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 31);
+  text(`${cd.cost}`, x + 18, y + 16, 15, '#ffe2a0', 'center', 'bold');
+  text(cd.name, x + 30, y + 16, 14, '#f0e6d0', 'left');
+  if (note) text(note, x + w - 6, y + 16, 13, '#b8a888', 'right');
+  ctx.globalAlpha = 1;
+  return mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + 32 ? id : null;
+}
+function drawInspect(c, e, t, k) {
+  ctx.save(); ctx.globalAlpha = k;
+  const g = ctx.createLinearGradient(PANEL.x - 140, 0, PANEL.x + 80, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(4,3,4,.92)');
+  ctx.fillStyle = g; ctx.fillRect(PANEL.x - 140, 0, W - PANEL.x + 140, H);
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.strokeRect(PANEL.x + 0.5, PANEL.y + 0.5, PANEL.w - 1, PANEL.h - 1);
+  ctx.strokeStyle = 'rgba(195,154,78,.3)'; ctx.strokeRect(PANEL.x + 6.5, PANEL.y + 6.5, PANEL.w - 13, PANEL.h - 13);
+  let hov = null;
+  const X = PANEL.x + 24, R = PANEL.x + PANEL.w - 24, TW = PANEL.w - 48;
+  if (c.inspect === 'enemy' || (!c.inspect && c.focus === ENEMY_X)) hov = enemySheet(c, e, t, X, R, TW);
+  else hov = selfSheet(c, e, t, X, R, TW);
+  text('Esc · 바깥 클릭: 닫기', R, PANEL.y + PANEL.h - 16, 13, '#9a8e78', 'right');
+  if (hov) drawCard(hov, Math.min(mouse.x, R - 90), Math.max(140, mouse.y - 130), 1.3);
+  ctx.restore();
+}
+function enemySheet(c, e, t, X, R, TW) {
+  const def = ENEMIES[e.kind];
+  let y = PANEL.y + 34, hov = null;
+  text(e.name, X, y, 32, '#efe4cc', 'left', 'bold'); text(def.kind, R, y, 16, e.kind === 'boss' ? '#ff6a50' : e.kind === 'elite' ? '#ffcf6a' : '#b8a888', 'right', 'bold');
+  y += 38;
+  const stat = [`HP ${e.hp} / ${e.max}`, `막기 ${e.block}`, `힘 ${e.str}`];
+  if (e.kind === 'boss') stat.push(`그로기 ${e.gauge} / ${tune.boss_groggy_max}${e.groggy > 0 ? ' (비틀거림)' : ''}`, `${e.phase}페이즈`);
+  if (e.kind === 'elite') stat.push(`종 ${e.lastCards + c.cards} / ${tune.elite_bell_limit}`);
+  if (wornSoul() === 'marta') stat.push(`처형선 ${lineOf(e)}`);
+  text(stat.join(' · '), X, y, 16, '#e0d6c0', 'left');
+  y += 34; heading('패시브', X, y); y += 30;
+  const ps = def.passives.slice();
+  if (e.worn) ps.push([`거울에 비친 영혼: ${SOULS[e.worn].name}`, SOULS[e.worn].boss()]);
+  for (const [n, d] of ps) {
+    text(n, X, y, 16, e.worn && n.includes(SOULS[e.worn].name) ? SOULS[e.worn].color : '#f4ead4', 'left', 'bold'); y += 22;
+    y += para(tx(d), X, y, TW, 14, '#cfc4ae', 1.4) + 6;
+  }
+  y += 4; heading(e.kind === 'boss' ? '행동: 거울' : '행동 패턴', X, y); y += 30;
+  if (e.kind === 'boss') {
+    const now = e.intent && e.intent.mirror ? mirrorList(e) : [];
+    text(now.length ? '이번 적 턴에 반사할 카드' : '이번 적 턴: 심판 (반사할 카드 없음)', X, y, 14, '#e6eef2', 'left');
+    if (!now.length) text(`피해 ${tune.boss_judgement + e.str}`, R, y, 14, '#ff8a7a', 'right');
+    y += 18;
+    now.forEach((id, i) => { const h = chip(id, X + (i % 4) * 142, y + Math.floor(i / 4) * 38, 136, `${i + 1}`); hov = hov || h; });
+    y += Math.max(1, Math.ceil(now.length / 4)) * 38 + 8;
+    const nxt = e.phase === 1 ? c.played.slice().reverse() : (e.mirrorQ.length ? e.mirrorQ[e.mirrorQ.length - 1] : []);
+    text(e.phase === 1 ? '그다음 턴: 지금 당신이 내는 카드, 역순' : '그다음 턴: 지난 턴 카드, 순서대로', X, y, 14, '#e6eef2', 'left'); y += 18;
+    if (!nxt.length) { text('(아직 없음: 심판)', X, y + 12, 14, '#8a99a8', 'left'); y += 30; }
+    nxt.forEach((id, i) => { const h = chip(id, X + (i % 4) * 142, y + Math.floor(i / 4) * 38, 136, `${i + 1}`); hov = hov || h; });
+  } else {
+    const p = def.pattern(), n = p.length, w = (TW - (n - 1) * 10) / n;
+    p.forEach((it, i) => {
+      const x = X + i * (w + 10), cur = i === e.idx % n, nx = i === (e.idx + 1) % n;
+      ctx.fillStyle = cur ? '#2a1414' : '#161214'; ctx.fillRect(x, y, w, 118);
+      ctx.strokeStyle = cur ? '#ffcf6a' : '#4a4038'; ctx.lineWidth = cur ? 2.5 : 1.5; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 117);
+      drawGlass(x + w / 2, y + 34, 22, it.bell ? 'bell' : it.dmg ? 'atk' : it.block ? 'def' : 'skill', t);
+      para(moveText(it), x + w / 2, y + 72, w - 12, 14, '#f0e6d0', 1.3, 'center');
+      if (cur) text('다음 행동', x + w / 2, y + 108, 13, '#ffcf6a', 'center', 'bold');
+      else if (nx) text('그다음', x + w / 2, y + 108, 13, '#b8a888');
+    });
+  }
+  return hov;
+}
+function selfSheet(c, e, t, X, R, TW) {
+  let y = PANEL.y + 34, hov = null;
+  text('세라', X, y, 32, '#efe4cc', 'left', 'bold'); text('마지막 성녀', R, y, 16, '#b8a888', 'right');
+  y += 38;
+  text(`HP ${state.hp} / ${state.max} · 막기 ${c.block} · 힘 ${c.str} · AP ${c.ap}${c.grudge ? ` · 원한 ${Math.round(c.grudge)}` : ''}`, X, y, 16, '#e0d6c0', 'left');
+  y += 34; heading('입은 영혼', X, y); y += 26;
+  const ws = wornSoul();
+  if (ws) {
+    const so = SOULS[ws];
+    drawPortrait(ws, X + 30, y + 40, 56, 72, t);
+    text(`${so.name} · ${so.title}`, X + 72, y + 10, 16, so.color, 'left', 'bold');
+    para(so.passive(), X + 72, y + 34, TW - 230, 14, '#cfc4ae', 1.4);
+    hov = chip(so.sig, R - 150, y, 150, '빙의 기술') || hov;
+    hov = chip(so.card, R - 150, y + 38, 150, '덱 카드') || hov;
+    y += 106;
+  } else { text('없음: 왼쪽 초상화를 클릭하거나 A / S / D', X, y + 10, 15, '#8a8070', 'left'); y += 34; }
+  heading('편성', X, y); y += 26;
+  state.slots.forEach((s, i) => {
+    const so = SOULS[s];
+    text(`${'ASD'[i]} · ${so.name}`, X, y + 9, 15, so.color, 'left', 'bold');
+    const used = para(so.passive(), X + 130, y + 9, TW - 130, 13, '#cfc4ae', 1.35);
+    y += Math.max(26, used + 6);
+  });
+  y += 14; heading(`덱 ${state.deck.length}장`, X, y); y += 24;
+  const rows = [['손패', c.hand], ['더미', c.draw.slice().sort()], ['버림', c.disc], ['먹힘', c.gone]];
+  let i = 0; const per = 4, w = (TW - (per - 1) * 6) / per;
+  for (const [label, list] of rows) for (const id of list) {
+    if (y + Math.floor(i / per) * 36 > PANEL.y + PANEL.h - 70) break;
+    const h = chip(id, X + (i % per) * (w + 6), y + Math.floor(i / per) * 36, w, label, label === '먹힘');
+    hov = hov || h; i++;
+  }
+  return hov;
 }
 function tip(title, body, x, y) {
   const lines = wrap(body, 300, 14);
